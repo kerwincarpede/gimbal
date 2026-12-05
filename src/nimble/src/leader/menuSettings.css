@@ -1,4 +1,3 @@
-/* Settings › Leader menu: four style cards, a tiny screen with nine spots, and two sliders. */
 .mset-styles { display: grid; grid-template-columns: repeat(4, 84px); gap: 6px; }
 .mset-style { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px 7px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink-2); font-size: 11.5px; font-weight: 500; transition: border-color var(--d1), color var(--d1), background var(--d1); }
 .mset-style svg { width: 60px; height: 33px; }

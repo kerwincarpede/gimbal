@@ -7,11 +7,12 @@ These apply to `src/nimble/src/`: React, TypeScript (strict) and Vite.
 - `App.tsx` is the window. As features arrive, each gets its own folder with its component, its `api.ts`, its CSS and its tests.
 - `src/app/` holds what more than one feature shares. Move code there only when a second feature needs it.
 - Put pure logic (layout maths, parsing) in its own `.ts` module with its own tests, apart from the component.
+- Write no code comments in TypeScript, TSX or CSS. Name things so the code explains itself. Only directives a tool reads, such as `eslint-disable` or `@ts-expect-error`, are allowed.
 
 ## Talking to Rust
 
 - Only an `api.ts` calls `invoke`. Components call the typed functions it exports.
-- An interface that mirrors a Rust struct says so: `/** Mirrors \`AppInfo\` in src-tauri/src/lib.rs. */`. Change both sides in the same PR.
+- An interface that mirrors a Rust struct has the same name as it. Change both sides in the same PR.
 - Command names are the Rust function names (`app_info`). Argument keys are camelCase, as Tauri expects.
 
 ## Styling

@@ -17,13 +17,10 @@ interface Props {
   onLeader: (leaderId: string) => void;
   onSettings: () => void;
   updates: Pick<Updates, "version" | "channel" | "available" | "installing" | "openDialog">;
-  /** Opens Settings › Updates. */
   onUpdates: () => void;
-  /** Counts finished workspace runs; the mark lands again on each one. */
   landed?: number;
 }
 
-/** The update on offer, in place of the version: Update available, or how far it has installed. */
 function UpdateChip({ updates }: { updates: Props["updates"] }) {
   const { available, installing } = updates;
   if (!available) return null;
@@ -42,7 +39,6 @@ function UpdateChip({ updates }: { updates: Props["updates"] }) {
   );
 }
 
-/** The mark, the app sections, each leader's live key, Settings, and the version and channel (or update chip). */
 export default function Toolbar({ view, onView, onLeader, onSettings, updates, onUpdates, landed = 0 }: Props) {
   const { platform, wayland } = useHost();
   const { saved, status } = useLeaders();

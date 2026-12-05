@@ -14,16 +14,11 @@ const MOTIONS: { value: MenuMotion; label: string; text: string }[] = [
   { value: "off", label: "Off", text: "The menu appears at once." },
 ];
 
-/** Settings › Leader menu: where the menu opens, how its glass looks and how Leader Cuts saves on this computer. */
 export default function MenuSettingsSection() {
   const { platform, wayland } = useHost();
   const [autosave, setAutosave] = useAutosave();
   const [settings, setSettings] = useState<MenuSettings | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  // Dragging a slider changes the settings at every step. One save is in
-  // flight at a time and only the newest change waits behind it, so the
-  // backend stores them in the order they were made. `stored` is what the
-  // backend last stored, which a failed save puts back.
   const stored = useRef<MenuSettings | null>(null);
   const saving = useRef(false);
   const waiting = useRef<MenuSettings | null>(null);
@@ -206,7 +201,6 @@ export default function MenuSettingsSection() {
   );
 }
 
-/** A small drawing of each style for its picker button. */
 function StylePicture({ style }: { style: MenuStyle }) {
   return (
     <svg viewBox="0 0 76 42" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4">

@@ -4,7 +4,6 @@ import { doublePress } from "./doublePress";
 import { forget, remember, remembered } from "./storage";
 
 const RESIZER_WIDTH = 9;
-/** The old fixed default that earlier versions wrote to storage automatically. */
 const LEGACY_INSPECTOR_DEFAULT = 460;
 const LEGACY_INSPECTOR_MAX = 800;
 
@@ -16,13 +15,11 @@ const panels = {
 
 type PanelName = keyof typeof panels;
 
-/** Where a panel remembers its width, custom-width mark and fold. */
 function panelKeys(panel: PanelName) {
   const prefix = panel === "workspaces" ? "nimble.workspaces.list" : `nimble.leaderCuts.${panel}`;
   return { storageKey: `${prefix}Width`, customKey: `${prefix}WidthCustom`, foldKey: `${prefix}Folded` };
 }
 
-/** Moves the Workspaces list's width and fold from the Leader Cuts style keys an early build used, once. */
 function adoptLegacyKeys(panel: PanelName) {
   if (panel !== "workspaces") return;
   const { storageKey, foldKey } = panelKeys(panel);
@@ -43,17 +40,10 @@ function readStoredWidth(panel: PanelName, storageKey: string, customKey: string
   }
   if (!Number.isFinite(stored) || stored < min) return null;
   if (remembered(customKey) === "true") return stored;
-  // Treat an unmarked legacy 460px value as the old implicit default; keep other valid legacy widths.
   if (stored === LEGACY_INSPECTOR_DEFAULT || stored > LEGACY_INSPECTOR_MAX) return null;
   return stored;
 }
 
-/**
- * Two panels side by side with a resizer between them. The inspector's row
- * centres its divider by default and on reset, puts its panel in a Details
- * column that folds to a thin rail, and remembers intentional widths and the
- * fold state on this computer.
- */
 export default function PanelRow({ panel, first, second, compact = false }: {
   panel: PanelName;
   first: ReactNode | ((fold: ReactNode) => ReactNode);
@@ -67,8 +57,6 @@ export default function PanelRow({ panel, first, second, compact = false }: {
     return readStoredWidth(panel, storageKey, customKey);
   });
   const [folded, setFolded] = useState(() => !!fold && remembered(foldKey) === "true");
-  // Folding swaps the Hide button for the rail and back, so focus follows the
-  // control that takes its place, but only after the user has folded.
   const toggled = useRef(false);
   const foldButton = useRef<HTMLButtonElement>(null);
   const rail = useRef<HTMLButtonElement>(null);
@@ -141,7 +129,6 @@ export default function PanelRow({ panel, first, second, compact = false }: {
     );
   }
 
-  // Share the row equally only while half of it still fits the panel's minimum.
   const halves = preferred === null && Math.floor((room - RESIZER_WIDTH) / 2) > min;
   const panelWidth = halves ? "minmax(0, 1fr)" : `${width}px`;
 

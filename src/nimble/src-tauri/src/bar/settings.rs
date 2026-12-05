@@ -1,4 +1,3 @@
-//! The opt-in, each display's choices and the state of macOS's menu bar preference.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::collections::BTreeMap;
@@ -8,32 +7,22 @@ use serde::{Deserialize, Serialize};
 use super::layout::Layout;
 use super::preset::{self, Preset};
 
-/// Persisted under `bar` in `settings.toml`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BarSettings {
-    /// Whether Nimble shows a Workspace bar.
     pub enabled: bool,
-    /// Each display's choices, by macOS display UUID.
     pub displays: BTreeMap<String, DisplaySettings>,
-    /// The active preset's name. Empty, or a name not in `presets`, uses Default.
     pub preset: String,
-    /// The user's presets by name. Default is built in and never stored.
     pub presets: BTreeMap<String, Preset>,
 }
 
-/// One display's layout and widgets. They stay while the display is unplugged.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplaySettings {
-    /// `capsules`, `centre-wing`, `full`, `rail-left` or `rail-right`. Anything else,
-    /// including `auto`, uses capsules; a saved `wings` shows capsules too.
     pub layout: String,
-    /// The widgets in the order they appear. Widgets not listed keep their default.
     pub widgets: Vec<WidgetSetting>,
 }
 
-/// A widget's place in a display's order and whether it shows.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WidgetSetting {
@@ -46,8 +35,6 @@ fn shown() -> bool {
     true
 }
 
-/// A display's widgets with the AI usage widget on when providers are added
-/// and the display never chose it, so it shows on every display.
 pub(super) fn with_ai_default(
     mut widgets: Vec<WidgetSetting>,
     ai_configured: bool,
@@ -61,7 +48,6 @@ pub(super) fn with_ai_default(
     widgets
 }
 
-/// A connected display and its saved choices. Mirrors `BarDisplayStatus` in `src/bar/api.ts`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DisplayStatus {
@@ -72,20 +58,16 @@ pub struct DisplayStatus {
     pub widgets: Vec<WidgetSetting>,
 }
 
-/// Mirrors `BarSettingsStatus` in `src/bar/api.ts`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     enabled: bool,
     menu_bar_auto_hide: bool,
     displays: Vec<DisplayStatus>,
-    /// The active preset's name.
     preset: String,
-    /// Default first, then the user's presets.
     presets: Vec<preset::Entry>,
 }
 
-/// One display's change from the settings page.
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DisplayChange {
@@ -94,7 +76,6 @@ struct DisplayChange {
     widgets: Option<Vec<WidgetSetting>>,
 }
 
-/// The layout the settings page shows: a known name, or `auto` for the default.
 fn stored_layout(stored: &str) -> &'static str {
     Layout::parse(stored).map_or("auto", Layout::name)
 }
@@ -110,7 +91,6 @@ impl BarSettings {
         }
     }
 
-    /// The values every bar draws from.
     pub fn active_preset(&self) -> Preset {
         preset::active(&self.preset, &self.presets)
     }
@@ -147,9 +127,6 @@ pub(super) fn menu_bar_auto_hide() -> bool {
 
     let desktop = CFString::new("_HIHideMenuBar");
     let full_screen = CFString::new("AppleMenuBarVisibleInFullscreen");
-    // SAFETY: The keys and global preferences domain are live CFStrings.
-    // No validity out parameter is needed: an unset key reads as false,
-    // the system default for each of these keys.
     unsafe {
         let domain = kCFPreferencesAnyApplication;
         CFPreferencesAppSynchronize(domain);
@@ -163,7 +140,6 @@ pub(super) fn menu_bar_auto_hide() -> bool {
     }
 }
 
-/// Reads the settings, saves the opt-in, or opens the native menu bar preferences.
 #[tauri::command]
 pub(crate) async fn bar_settings(
     window: tauri::WebviewWindow,

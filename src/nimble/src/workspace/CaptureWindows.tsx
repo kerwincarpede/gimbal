@@ -3,7 +3,6 @@ import { AppTile } from "../runtime/TargetFields";
 import type { OpenWindows } from "./api";
 import { captureAssignmentProblem } from "./layouts";
 
-/** Shared opt-in selection for new and existing benches. */
 export default function CaptureWindows({ open, chosen, onChoose, assignments, onAssignments }: {
   open: OpenWindows;
   chosen: Set<string>;

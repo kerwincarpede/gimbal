@@ -256,7 +256,6 @@ describe("LeaderCutsSection", () => {
     const added = edit.mock.lastCall?.[0] as LeaderConfig;
     expect(added.leaders[1].items).toEqual([{ type: "workspace", key: "c", autoLabel: true, label: "Launch Client work", profileId: "work", mode: "activate" }]);
 
-    // Also add a warm Switch key for the bench.
     fireEvent.click(screen.getByRole("button", { name: "Add to Leader Cuts" }));
     fireEvent.click(screen.getByRole("radio", { name: "Switch" }));
     fireEvent.click(screen.getByRole("button", { name: "Use s" }));

@@ -6,7 +6,6 @@ describe("doublePress", () => {
     const pressed = doublePress();
     expect(pressed(0, 10, 10)).toBe(false);
     expect(pressed(200, 12, 11)).toBe(true);
-    // A third press starts over rather than counting as another double.
     expect(pressed(300, 12, 11)).toBe(false);
   });
 

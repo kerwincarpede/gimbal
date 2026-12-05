@@ -1,6 +1,3 @@
-//! Quartz tap for native macOS keys, including the right Command modifier and
-//! the Hyper key.
-
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::time::Duration;
@@ -23,11 +20,8 @@ const LEFT_OPTION_FLAG: u64 = 0x20;
 const RIGHT_CONTROL_FLAG: u64 = 0x2000;
 const NON_COALESCED_FLAG: u64 = 0x100;
 const HID_SYSTEM_STATE: i32 = 1;
-/// The key IOKit remaps the Hyper key to when Secure Input Compatibility is off.
 const HYPER_KEY: u16 = KeyCode::F20;
 
-/// Left Control, Option, Command (and Shift when enabled) with their
-/// side-specific device bits, matching what a physical left-side chord sends.
 fn hyper_flags(include_shift: bool) -> CGEventFlags {
     let mut bits = CGEventFlags::CGEventFlagControl.bits()
         | CGEventFlags::CGEventFlagAlternate.bits()
@@ -42,8 +36,6 @@ fn hyper_flags(include_shift: bool) -> CGEventFlags {
     CGEventFlags::from_bits_retain(bits)
 }
 
-/// Applies the configured Hyper modifiers to `flags`, stripping Right Control's
-/// device bit when Secure Input Compatibility routes Hyper through Right Control.
 fn apply_hyper_flags(
     flags: CGEventFlags,
     include_shift: bool,
@@ -79,14 +71,10 @@ unsafe extern "C" {
     );
 }
 
-/// The one character a key press types with the current layout and
-/// modifiers, such as `1` or `a`; nothing for a key that types none or several.
 fn typed(event: &CGEvent) -> Option<char> {
     use foreign_types::ForeignType;
     let mut buffer = [0u16; 4];
     let mut length: std::ffi::c_ulong = 0;
-    // SAFETY: The event is live for this call, and Quartz writes at most
-    // `buffer.len()` UTF-16 units and their count.
     unsafe {
         CGEventKeyboardGetUnicodeString(
             event.as_ptr().cast(),
@@ -104,7 +92,6 @@ fn typed(event: &CGEvent) -> Option<char> {
 }
 
 fn key_is_down(key: u32) -> bool {
-    // SAFETY: CGEventSourceKeyState queries the HID system key state for a virtual keycode.
     unsafe { CGEventSourceKeyState(HID_SYSTEM_STATE, key as u16) }
 }
 
@@ -151,9 +138,6 @@ fn code(key: u16) -> Option<Code> {
     })
 }
 
-/// A FlagsChanged event has no up/down type. Use the side-specific device
-/// bits for the modifier pairs, since the ordinary Command flag stays set
-/// when one of two held Command keys is released.
 fn modifier_down(key: u16, flags: CGEventFlags) -> bool {
     let flag = match key {
         KeyCode::COMMAND => LEFT_COMMAND_FLAG,
@@ -165,7 +149,6 @@ fn modifier_down(key: u16, flags: CGEventFlags) -> bool {
         KeyCode::CONTROL => LEFT_CONTROL_FLAG,
         KeyCode::RIGHT_CONTROL => RIGHT_CONTROL_FLAG,
         KeyCode::FUNCTION => CGEventFlags::CGEventFlagSecondaryFn.bits(),
-        // Caps Lock is a toggle. Do not treat it as a modifier held down.
         _ => 0,
     };
     flags.bits() & flag != 0
@@ -197,8 +180,6 @@ fn replay(proxy: CGEventTapProxy, event: &CGEvent) {
     event.post_from_tap(proxy);
 }
 
-/// Posts a synthetic Escape press and release tagged as replayed so Nimble's
-/// own tap passes it straight through.
 fn send_escape(proxy: CGEventTapProxy) {
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
         return;
@@ -212,10 +193,7 @@ fn send_escape(proxy: CGEventTapProxy) {
 }
 
 fn run(driver: &Driver) {
-    // Both closures run on this thread. No Quartz event crosses threads.
     let gate = RefCell::new(InputGate::default());
-    // A new tap starts with no Hyper hold, so a hold lost with the old tap
-    // ends here: its release opens nothing and no modifiers linger.
     let hyper = RefCell::new(HyperGate::default());
     let deferred = RefCell::new(None::<CGEvent>);
     let disabled = Cell::new(false);
@@ -233,8 +211,6 @@ fn run(driver: &Driver) {
                 event_type,
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
             ) {
-                // Lost capture can strand a pending key in our own state.
-                // Recreate the tap and state instead of activating it later.
                 disabled.set(true);
                 return CallbackResult::Keep;
             }
@@ -245,7 +221,6 @@ fn run(driver: &Driver) {
                 CGEventType::FlagsChanged => modifier_down(key, flags),
                 _ => false,
             };
-            // Do not let the hardware Fn key prevent an F-key trigger.
             if key == KeyCode::FUNCTION
                 || event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == REPLAY_TAG
                 || event.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID) > 0
@@ -253,8 +228,6 @@ fn run(driver: &Driver) {
                 return CallbackResult::Keep;
             }
             let repeat = event.get_integer_value_field(EventField::KEYBOARD_EVENT_AUTOREPEAT) != 0;
-            // Synthetic and replayed input returned above, so only physical
-            // keys can start or extend a Hyper chord.
             if let Some(config) = driver.hyper_config() {
                 let is_flags = matches!(event_type, CGEventType::FlagsChanged);
                 let is_hyper_key = if config.secure_input {
@@ -343,8 +316,6 @@ fn run(driver: &Driver) {
             let mut last_secure = false;
             let mut ticks: u8 = 0;
             while !disabled.get() {
-                // SAFETY: Quartz installed a live source on this thread's
-                // run loop. The global default mode is a CoreFoundation constant.
                 unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.008, 1) };
                 driver.tick(&mut gate.borrow_mut());
                 ticks = ticks.wrapping_add(1);
@@ -352,7 +323,6 @@ fn run(driver: &Driver) {
                     let want_secure = driver
                         .hyper_config()
                         .is_some_and(|config| config.secure_input)
-                        // SAFETY: Read-only Carbon query for Secure Event Input state.
                         && unsafe { IsSecureEventInputEnabled() };
                     if want_secure != last_secure {
                         last_secure = want_secure;
@@ -393,7 +363,6 @@ mod tests {
         assert!(modified(KeyCode::TAB, CGEventFlags::CGEventFlagShift));
         assert!(!modified(KeyCode::TAB, CGEventFlags::empty()));
 
-        // A chorded key carries left Hyper modifiers, so it never opens a leader.
         let with_shift = hyper_flags(true);
         assert!(modified(KeyCode::TAB, with_shift));
         assert!(with_shift.contains(CGEventFlags::CGEventFlagShift));
@@ -409,7 +378,6 @@ mod tests {
         assert!(without_shift.contains(CGEventFlags::CGEventFlagAlternate));
         assert!(without_shift.contains(CGEventFlags::CGEventFlagCommand));
 
-        // Secure Input strips Right Control's device bit while setting left Hyper flags.
         let rctrl =
             CGEventFlags::CGEventFlagControl | CGEventFlags::from_bits_retain(RIGHT_CONTROL_FLAG);
         let chord = apply_hyper_flags(rctrl, true, true);

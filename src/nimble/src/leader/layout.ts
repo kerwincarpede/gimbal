@@ -1,14 +1,8 @@
 import type { Platform } from "../runtime/types";
 import { keyCap, keySpoken } from "./menuKeys";
 
-/** Which part of a full-size keyboard a key sits in. */
 export type Zone = "function" | "typing" | "navigation" | "numpad";
 
-/**
- * One physical key on the keyboard map. `x`, `y`, `w` and `h` are in key
- * widths from the top-left corner. `key` is the menu key it stores, or null
- * when menus cannot use it; `reserved` names what a kept key does instead.
- */
 export interface Slot {
   code: string;
   key: string | null;
@@ -22,22 +16,17 @@ export interface Slot {
   reserved?: string;
 }
 
-/** The full-size map's size in key widths: the typing block, navigation cluster and numpad. */
 export const LAYOUT_SIZE = { width: 22.5, height: 6.5 } as const;
 
-/** A keyboard the map can show. Stored on this computer, so the ids never change. */
 export type Keyboard = "macbook" | "magic" | "magic-numpad" | "laptop" | "tenkeyless" | "full";
 
-/** A keyboard offered on a platform, with what sets it apart. */
 export interface KeyboardChoice {
   id: Keyboard;
   name: string;
-  /** A shorter name for the picker's button, when the full one would crowd the map's header. */
   short?: string;
   about: string;
 }
 
-/** The keyboards each platform offers, smallest first. The last is full size, the default. */
 export const KEYBOARDS: Record<Platform, KeyboardChoice[]> = {
   macos: [
     { id: "macbook", name: "MacBook keyboard", about: "Built in, with Touch ID" },
@@ -56,12 +45,10 @@ export const KEYBOARDS: Record<Platform, KeyboardChoice[]> = {
   ],
 };
 
-/** The full-size keyboard, which the map shows until someone picks another. */
 export function defaultKeyboard(platform: Platform): Keyboard {
   return KEYBOARDS[platform][KEYBOARDS[platform].length - 1].id;
 }
 
-/** The stored keyboard when this platform offers it, or the default. */
 export function keyboardFor(platform: Platform, stored: string | null): Keyboard {
   return KEYBOARDS[platform].find(({ id }) => id === stored)?.id ?? defaultKeyboard(platform);
 }
@@ -81,14 +68,12 @@ const row = (y: number, zone: Zone, platform: Platform, specs: Spec[]): Slot[] =
     zone,
   }));
 
-/** The top-row and letter keys, with the US engravings menus store. */
 const chars = (codes: string[], keys: string, x: number): Spec[] => codes.map((code, i) => [code, keys[i], x + i]);
 
 const letters = (keys: string, x: number): Spec[] => chars([...keys].map((ch) => `Key${ch.toUpperCase()}`), keys, x);
 
 const fn = (n: number, x: number, h = 1): Spec => [`F${n}`, `F${n}`, x, 1, undefined, undefined, h];
 
-/** The engravings of the modifier keys on this platform. */
 function modifiers(platform: Platform) {
   const mac = platform === "macos";
   const meta = { macos: "⌘", windows: "Win", linux: "Super" }[platform];
@@ -101,7 +86,6 @@ function modifiers(platform: Platform) {
   };
 }
 
-/** The number row to the Shift row, fifteen keys wide, with the number row at `top`. */
 function typingRows(platform: Platform, top: number): Slot[] {
   const { mac } = modifiers(platform);
   return [
@@ -129,30 +113,22 @@ function typingRows(platform: Platform, top: number): Slot[] {
   ];
 }
 
-/** Escape and Backspace are kept in every menu, so the map shows them striped. */
 function keep(slots: Slot[]): Slot[] {
   return slots.map((slot) =>
     slot.key === "Escape" ? { ...slot, key: null, reserved: "Close" } : slot.key === "Backspace" ? { ...slot, key: null, reserved: "Back" } : slot,
   );
 }
 
-/**
- * A full-size US QWERTY keyboard as this platform engraves it: the
- * function row, typing block, navigation cluster, arrows and numpad in their
- * usual places.
- */
 export function keyboardLayout(platform: Platform): Slot[] {
   return keep([...deskBoard(platform), ...numpad(platform)]);
 }
 
-/** A keyboard's keys and its size in key widths. */
 export interface Board {
   slots: Slot[];
   width: number;
   height: number;
 }
 
-/** The keys of a keyboard this platform offers, falling back to full size for one it doesn't. */
 export function keyboardBoard(platform: Platform, keyboard: Keyboard): Board {
   switch (keyboardFor(platform, keyboard)) {
     case "macbook":
@@ -166,17 +142,10 @@ export function keyboardBoard(platform: Platform, keyboard: Keyboard): Board {
   }
 }
 
-/** A laptop's function row is shorter than its other keys. */
 const LAPTOP_FN = 0.7;
 const LAPTOP_TOP = 0.95;
 const LAPTOP_HEIGHT = LAPTOP_TOP + 5;
 
-/**
- * A laptop keyboard fifteen keys wide: a short function row, the typing
- * block, and half-height arrows tucked beside a short bottom row. A MacBook
- * has Touch ID at the end of its function row; a PC laptop has Insert and
- * Delete there and no navigation cluster.
- */
 function laptopBoard(platform: Platform): Slot[] {
   const { mac, meta, metaName, alt, ctrl } = modifiers(platform);
   const y = LAPTOP_TOP + 4;
@@ -224,11 +193,6 @@ function laptopBoard(platform: Platform): Slot[] {
   ];
 }
 
-/**
- * A desk keyboard without its numpad: the function row, the typing block,
- * the navigation cluster and the arrows. A Mac's has F13–F15 over its
- * navigation keys and `fn` in place of Insert.
- */
 function deskBoard(platform: Platform): Slot[] {
   const { mac, meta, metaName, alt, ctrl } = modifiers(platform);
   return [
@@ -283,11 +247,6 @@ function deskBoard(platform: Platform): Slot[] {
   ];
 }
 
-/**
- * The numpad. A PC's has Num Lock / * - across the top and a two-high +;
- * a full-size Apple keyboard's has clear = / * across the top, − beside
- * 7 8 9, a one-high + beside 4 5 6, and F16–F19 above it.
- */
 function numpad(platform: Platform): Slot[] {
   const num = (code: string, x: number, cap: string, w = 1, h = 1): Spec => [code, code, x, w, cap, undefined, h];
   const digits = (y: number, from: number): Slot[] =>
@@ -327,7 +286,6 @@ function numpad(platform: Platform): Slot[] {
   ];
 }
 
-/** The physical key a leader trigger ends on, as `KeyboardEvent.code` names it. */
 export function triggerCode(trigger: string): string {
   const main = trigger.split("+").filter(Boolean).pop() ?? "";
   if (/^[A-Za-z]$/.test(main)) return `Key${main.toUpperCase()}`;

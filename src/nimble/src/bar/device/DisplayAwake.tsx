@@ -1,7 +1,6 @@
 import { useDeviceReading } from "./useDeviceReading";
 import "./device.css";
 
-/** The amber cup that marks an active display-sleep assertion. */
 export function CupIcon() {
   return (
     <svg className="bar-device-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -10,7 +9,6 @@ export function CupIcon() {
   );
 }
 
-/** A stop button, not a switch: it only exists while display awake is on. */
 export function DisplayAwakeCup({ onStop }: { onStop: () => void }) {
   const reading = useDeviceReading();
   if (!reading?.displayAwake) return null;

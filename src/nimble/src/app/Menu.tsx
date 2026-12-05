@@ -19,7 +19,6 @@ interface Props {
   items: MenuItem[];
 }
 
-/** A button that opens an anchored list of actions. */
 export default function Menu({ label, children = label, className = "btn", align = "start", disabled, items }: Props) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
@@ -55,7 +54,6 @@ export default function Menu({ label, children = label, className = "btn", align
       return;
     }
     if (event.key === "Tab" && open) {
-      // Let the browser continue tabbing from the trigger in either direction.
       close();
       return;
     }

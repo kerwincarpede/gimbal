@@ -1,7 +1,3 @@
-/* Graphite: one neutral grey family and one periwinkle accent, as in
-   Grab-it, with amber kept for leaders and Nimble's keycaps. Instrument Sans
-   for the interface, IBM Plex Mono for anything you could type. Feature
-   stylesheets use these tokens only. */
 :root {
   --bg: #ffffff;
   --chrome: #f6f7f8;
@@ -45,7 +41,6 @@
   --focus: rgb(75 98 227 / 16%);
   --scrim: rgb(16 18 24 / 32%);
   --ov-bg: rgb(255 255 255 / 95%);
-  /* The leader menu's glass tint, as channels so its see-through setting sets the alpha. */
   --ov-tint: 250 250 251;
   --pill-hover: rgb(255 255 255 / 10%);
   --disp-bezel: #1d1f24;
@@ -72,7 +67,6 @@
   --c5: #a24537;
   --c6: #685887;
   --on-plate: #f7fafa;
-  /* What a leader key does, on the keyboard map and in the overlay. */
   --ty-app: #3d6882;
   --ty-folder: #a46f12;
   --ty-url: #2c7a68;
@@ -90,7 +84,6 @@
   color-scheme: light;
 }
 
-/* The dark theme is designed on its own, not inverted. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #101113;
@@ -171,7 +164,6 @@
   }
 }
 
-/* The same dark theme, forced (screenshots and checks). */
 :root[data-theme="dark"] {
   --bg: #101113;
   --chrome: #0c0d0f;
@@ -271,7 +263,6 @@ code, kbd, .mono { font-family: var(--mono); }
 .sub { margin: 4px 0 0; color: var(--ink-2); font-size: 13.5px; max-width: 62ch; text-wrap: pretty; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
-/* ---------- buttons ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-weight: 550; font-size: 12.5px; white-space: nowrap; transition: transform var(--d1) var(--ease), background var(--d1) var(--ease), color var(--d1), opacity var(--d1); }
 .btn:hover { background: var(--surface-2); }
 .btn:active { transform: scale(0.97); }
@@ -292,7 +283,6 @@ code, kbd, .mono { font-family: var(--mono); }
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.7s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(1turn); } }
 
-/* ---------- keycaps: the recurring object ---------- */
 .kc { font-family: var(--mono); font-size: 12px; font-weight: 500; min-width: 24px; height: 24px; padding: 0 7px; display: inline-grid; place-items: center; border-radius: 6px; background: var(--key-top); color: var(--ink); border: 1px solid var(--key-line); box-shadow: 0 2px 0 var(--key-edge), 0 3px 5px -3px var(--key-shade); transition: transform var(--d1) var(--ease), box-shadow var(--d1) var(--ease); white-space: nowrap; line-height: 1; }
 .kc.xs { min-width: 20px; height: 18px; padding: 0 5px; font-size: 10.5px; border-radius: 4px; box-shadow: 0 1px 0 var(--key-edge); }
 .kc.sm { min-width: 22px; height: 22px; font-size: 11.5px; }
@@ -306,7 +296,6 @@ button.kc { cursor: pointer; }
 .kc.listening { border-color: var(--accent); animation: listen 1.3s ease-in-out infinite; }
 @keyframes listen { 0%, 100% { outline: 0 solid var(--accent-soft); outline-offset: 0; } 50% { outline: 8px solid var(--accent-soft); outline-offset: 2px; } }
 
-/* ---------- tiles, plates, chips ---------- */
 .tile { display: inline-grid; place-items: center; border-radius: 5px; font-family: var(--mono); font-weight: 600; letter-spacing: -0.03em; flex: none; line-height: 1; }
 .t1 { background: var(--t1-bg); color: var(--t1-fg); }
 .t2 { background: var(--t2-bg); color: var(--t2-fg); }
@@ -342,7 +331,6 @@ button.kc { cursor: pointer; }
 .live.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); animation: none; }
 @keyframes live { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ok) 40%, transparent); } 60% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 
-/* ---------- launch progress: a tick rail filling item by item ---------- */
 .run { display: grid; gap: 12px; animation: runIn var(--d3) var(--ease); overflow: hidden; }
 @keyframes runIn { from { opacity: 0; transform: translateY(-6px); } }
 .rail { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; }
@@ -369,7 +357,6 @@ li.skip .run-name { color: var(--ink-3); }
 .run-sum .i { color: var(--ok); }
 .run-sum.bad .i { color: var(--warn); }
 
-/* ---------- fields and controls ---------- */
 .field { display: grid; gap: 6px; min-width: 0; }
 .field > label, .label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 input[type="text"], input[type="url"], input[type="number"], input[type="search"], select, textarea { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface); font-size: 13px; transition: border-color var(--d1), box-shadow var(--d1); }
@@ -387,7 +374,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .path { font-family: var(--mono); font-size: 12px; background: var(--fill); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; overflow-x: auto; white-space: nowrap; max-width: 100%; display: block; }
 details > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 
-/* A hardware switch. */
 .sw { appearance: none; flex: none; width: 32px; height: 18px; border-radius: 9px; border: 0; background: var(--switch-off); position: relative; padding: 0; cursor: pointer; transition: background var(--d2) var(--ease); }
 .sw::before { content: none; }
 .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--seg-on); box-shadow: 0 1px 2px var(--key-shade); transition: transform var(--d2) var(--ease); }
@@ -396,7 +382,6 @@ details > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color:
 .sw[aria-checked="true"]::after { transform: translateX(14px); }
 .sw:disabled { opacity: 0.45; cursor: not-allowed; }
 
-/* A fader with tick marks. */
 .fader { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; }
 .fader-track { display: grid; gap: 2px; }
 input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 26px; background: transparent; margin: 0; padding: 0; border: 0; box-shadow: none; cursor: pointer; }
@@ -414,7 +399,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .scale { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--ink-3); padding: 0 2px; }
 .readout { font-family: var(--mono); font-size: 13px; min-width: 64px; text-align: right; padding: 5px 8px; border-radius: 6px; background: var(--sunk); border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 
-/* A segmented control with a sliding detent thumb. */
 .seg { position: relative; display: inline-flex; padding: 3px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line); max-width: 100%; }
 .seg button { position: relative; z-index: 1; border: 0; background: transparent; height: 28px; padding: 0 16px; border-radius: 6px; font-weight: 500; font-size: 13px; color: var(--ink-2); white-space: nowrap; transition: color var(--d2) var(--ease); }
 .seg button:hover { color: var(--ink); }
@@ -426,7 +410,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .seg.full { display: flex; }
 .seg.full button { flex: 1; padding: 0 8px; }
 
-/* Colour swatches and glyph shapes. */
 .swatches, .glyphs { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 34px; height: 34px; border-radius: 9px; border: 0; box-shadow: inset 0 1px 0 rgb(255 255 255 / 20%), inset 0 -2px 0 rgb(0 0 0 / 15%); position: relative; transition: transform var(--d1) var(--ease); }
 .swatch[aria-checked="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -434,7 +417,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .glyph-btn { width: 40px; height: 40px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface); display: grid; place-items: center; color: var(--ink-2); box-shadow: 0 1px 0 var(--key-edge); }
 .glyph-btn[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-edge); }
 
-/* Popovers and menus. */
 .pop { position: absolute; z-index: 20; min-width: 190px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--pop); padding: 4px; display: grid; animation: pop-in var(--d1) var(--ease); transform-origin: top left; }
 .menu { position: relative; width: fit-content; }
 .menu > .pop { top: calc(100% + 4px); inset-inline-start: 0; }
@@ -445,9 +427,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .menu > .pop button:disabled { opacity: .5; cursor: default; background: transparent; }
 .pop .danger { color: var(--bad); }
 .pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-/* Grab-it's motion: tiles rise in, popovers drop in, a details column slides
-   in from the right and toasts rise from the bottom. The older names stay as
-   aliases for the stylesheets that use them. */
 @keyframes tile-in { from { opacity: 0; transform: translateY(4px); } }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-3px); } }
 @keyframes details-in { from { opacity: 0; transform: translateX(8px); } }
@@ -458,7 +437,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .notice p { margin: 2px 0 0; color: var(--ink-2); }
 .notice.info { background: var(--info-soft); }
 .notice.warn { background: var(--warn-soft); }
-/* A notice about a file: long messages wrap in view, and file names keep their dots. */
 .notice.file-notice { flex: none; min-width: 0; }
 .notice.file-notice > span { min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .notice code, .save-why code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 0.95em; }
@@ -475,8 +453,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .confirm { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft); font-size: 13px; }
 .confirm p { margin: 0; flex: 1 1 220px; }
 
-/* ---------- the window ---------- */
-/* clip, not hidden: the parked savebar sits below the edge, and a hidden box still scrolls when focus or scrollIntoView reaches past it, sliding the toolbar under the title bar. */
 .app { position: relative; display: flex; flex-direction: column; height: 100%; background: var(--bg); overflow: hidden; overflow: clip; isolation: isolate; }
 .toolbar { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 12px; min-height: 52px; padding: 8px 14px 8px 16px; background: var(--chrome); border-bottom: 1px solid var(--line); }
 .tb-left { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 13.5px; color: var(--ink); min-width: 0; white-space: nowrap; }
@@ -503,7 +479,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 @keyframes viewIn { from { opacity: 0; transform: translateX(var(--from, 8px)); } }
 .loading { padding: 32px; color: var(--ink-3); }
 
-/* ---------- dialogs ---------- */
 .dlg-layer { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; padding: 22px; }
 .dlg-layer.top { z-index: 38; }
 .dlg-scrim { position: absolute; inset: 0; background: var(--scrim); animation: fade var(--d2) var(--ease); }
@@ -519,7 +494,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .dlg-foot { flex: none; display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .why { margin: 0 auto 0 0; color: var(--ink-3); font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 
-/* ---------- the save bar, toasts and the update prompt ---------- */
 .savebar { position: absolute; left: 50%; bottom: 22px; z-index: 25; transform: translate(-50%, 160%); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; background: var(--float); color: var(--on-float); border-radius: 11px; box-shadow: var(--pop); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: transform var(--d3) var(--ease); max-width: calc(100% - 24px); }
 .savebar:not(.show) { visibility: hidden; transition: transform var(--d3) var(--ease), visibility 0s linear var(--d3); }
 .savebar.show { transform: translate(-50%, 0); }
@@ -535,7 +509,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .toast i.warn { background: var(--warn); }
 .toast i.info { background: var(--ink-3); }
 @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } }
-/* Centred like every dialog; it takes the height of whatever state it shows. */
 .dlg.upd { width: min(480px, 100%); height: auto; max-height: 100%; }
 .upd-body { padding-top: 0; gap: 14px; }
 .upd-head { display: flex; gap: 12px; align-items: center; }

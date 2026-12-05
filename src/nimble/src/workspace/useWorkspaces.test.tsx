@@ -19,7 +19,6 @@ interface Backend {
   save?: (request: SaveRequest) => WorkspaceSnapshot | Promise<WorkspaceSnapshot>;
 }
 
-/** A save that echoes what it was sent, at the next revision. */
 const echo = (request: SaveRequest) => snapshot(request.config.profiles, `${request.basedOn}+`);
 
 function start(backend: Backend = {}) {
@@ -105,14 +104,12 @@ describe("useWorkspaceStore", () => {
     await waitFor(() => expect(saves()).toHaveLength(1));
     expect(result.current.save).toEqual({ state: "saving" });
 
-    // A second change while the first save runs waits for it.
     act(() => result.current.change(rename("Two")));
     act(() => result.current.change(rename("Three")));
     expect(saves()).toHaveLength(1);
     expect(result.current.profiles[0].name).toBe("Three");
 
     await act(async () => pending[0].finish());
-    // The newer edit stays on screen while its own save runs.
     expect(result.current.profiles[0].name).toBe("Three");
     await waitFor(() => expect(saves()).toHaveLength(2));
     expect(saves()[1].basedOn).toBe("rev-1+");
@@ -182,7 +179,6 @@ describe("useWorkspaceStore", () => {
     });
     act(() => result.current.change(rename("Mine")));
     await waitFor(() => expect(result.current.save.state).toBe("failed"));
-    // A reload that still finds it broken keeps the refusal.
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-1b" }));
     expect(result.current.save.state).toBe("failed");
     current = snapshot([profile("desk", "Desk")], "rev-2");
@@ -214,7 +210,6 @@ describe("useWorkspaceStore", () => {
     const { result, loads } = await loadedStore({ load: () => current });
     expect(loads()).toBe(1);
 
-    // Its own revision is not news.
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-1" }));
     expect(loads()).toBe(1);
 
@@ -222,7 +217,6 @@ describe("useWorkspaceStore", () => {
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
     await waitFor(() => expect(result.current.profiles[0].name).toBe("Outside"));
 
-    // A quiet edit not saved yet stays on screen; its save reports any conflict.
     vi.useFakeTimers();
     act(() => result.current.change(rename("Typing"), { quiet: true }));
     current = snapshot([profile("desk", "Elsewhere")], "rev-3");
@@ -238,13 +232,10 @@ describe("useWorkspaceStore", () => {
   it("carries an edit still to save onto the revision a Leader Cuts save made", async () => {
     let current = snapshot([profile("desk", "Desk")], "rev-1");
     const { result, saves } = await loadedStore({ load: () => current });
-    // An empty name waits, unsaved.
     act(() => result.current.change(rename(" ")));
     await waitFor(() => expect(result.current.save.state).toBe("waiting"));
-    // Leader Cuts saved: same profiles, new revision.
     current = snapshot([profile("desk", "Desk")], "rev-2");
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
-    // Launch uses the snapshot's revision, so it moves on too.
     await waitFor(() => expect(result.current.snapshot?.revision).toBe("rev-2"));
     act(() => result.current.change(rename("Studio")));
     await waitFor(() => expect(saves()).toHaveLength(1));

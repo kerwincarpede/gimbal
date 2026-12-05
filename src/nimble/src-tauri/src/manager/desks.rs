@@ -1,5 +1,3 @@
-//! Named desks are focus groups of live windows. Desk membership is independent
-//! of visibility, and a switch never invokes a workspace recipe.
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tiling::{
@@ -22,9 +20,6 @@ impl Config {
 }
 
 impl Named {
-    /// The display this desk prefers: by ID, exact name or `built-in`, else
-    /// the one display whose name contains the configured part, else the
-    /// primary display.
     fn preferred_screen<'a>(&self, screens: &'a [Screen]) -> Option<&'a Screen> {
         screens
             .iter()
@@ -45,10 +40,7 @@ impl Named {
 
 pub(super) struct Switch {
     pub moves: Vec<Move>,
-    /// The destination display affected by this command.
     pub display: String,
-    /// Windows to bring to the front, bottom first, so the desk shown is on
-    /// top of the windows of other desks on its display.
     pub raise: Vec<WindowId>,
     pub focus: Option<WindowId>,
 }
@@ -61,40 +53,28 @@ pub(super) struct Desks {
     previous_screens: Vec<Screen>,
     current: String,
     previous: String,
-    /// Each desk's recently focused windows, most recent first.
     last: BTreeMap<String, Vec<WindowId>>,
     observed_focus: Option<WindowId>,
     excluded: BTreeSet<WindowId>,
-    /// Last on-screen observations of excluded windows, which the tiler
-    /// does not track. Absence from a sample ends drop detection.
     excluded_frames: BTreeMap<WindowId, Rect>,
-    /// Windows a topology change left to rehome, with the moves tried so far.
-    /// A window stays here while minimised or refusing a move, so a later
-    /// tick still brings it to its desk's display.
     pending: BTreeMap<WindowId, u8>,
 }
 
-/// How many moves a rehomed window gets before it is left where it settled,
-/// so a window that cannot fit never causes a move loop.
 const REHOME_ATTEMPTS: u8 = 3;
 
-/// How many recently focused windows each desk remembers.
 const HISTORY: usize = 16;
 
 impl Desks {
-    /// The colour of the desk holding `id`, for the focus highlight.
     pub fn color_of(&self, id: WindowId) -> Option<String> {
         let desk = self.members.get(&id)?;
         let position = self.config.index(desk)?;
         super::desk_config::desk_color(&self.config.named, position)
     }
 
-    /// The focused desk and the window last seen with focus, for the hooks.
     pub fn focus(&self) -> (&str, Option<WindowId>) {
         (self.current(), self.observed_focus)
     }
 
-    /// Whether this window belongs to a desk other than the focused one.
     pub fn belongs_to_other_desk(&self, id: WindowId) -> bool {
         self.members
             .get(&id)
@@ -160,7 +140,6 @@ impl Desks {
         }
     }
 
-    /// Exclusions take precedence over the sticky overlay, but keep Workspace membership.
     pub fn update_exclusions(
         &mut self,
         windows: &[Observed],
@@ -173,7 +152,6 @@ impl Desks {
             .collect();
     }
 
-    /// Whether the latest sample matched an automatic placement exclusion.
     pub fn is_excluded(&self, id: WindowId) -> bool {
         self.excluded.contains(&id)
     }
@@ -248,8 +226,6 @@ impl Desks {
         }
     }
 
-    /// Update Workspace membership when an excluded window changes displays
-    /// by hand. A window brought to its assigned display keeps its Workspace.
     fn observe_excluded_position(
         &mut self,
         window: &Observed,
@@ -290,8 +266,6 @@ impl Desks {
         true
     }
 
-    /// What the tiler needs to know: each window's desk, each desk's display
-    /// and each display's selected desk.
     pub fn view(&self, screens: &[Screen]) -> DeskView {
         DeskView {
             members: self.members.clone(),
@@ -308,8 +282,6 @@ impl Desks {
         }
     }
 
-    /// Puts a window on a desk the tiler chose for it, such as the desk
-    /// shown on the display it was dropped on.
     pub fn assign(&mut self, id: WindowId, desk: &str) {
         if self.config.index(desk).is_some() {
             self.members.insert(id, desk.to_owned());
@@ -321,7 +293,6 @@ impl Desks {
         }
     }
 
-    /// Carries membership and focus history through a rename or removal.
     pub fn retarget(&mut self, old: &str, target: Option<&str>, removing: bool) {
         self.members.retain(|id, name| {
             if name != old {
@@ -360,9 +331,6 @@ impl Desks {
         }
     }
 
-    /// A surviving display keeps its current desk when another is unplugged.
-    /// A display that never recorded a selection keeps the desk it showed
-    /// before, so desks falling back onto it do not take its place.
     pub fn reconcile_selection(&mut self, screens: &[Screen]) {
         let before = self.previous_screens.clone();
         for screen in screens
@@ -393,7 +361,6 @@ impl Desks {
         }
     }
 
-    /// Rehomes members when an edit changes their resolved display.
     pub fn replace_config(&mut self, config: Config, screens: &[Screen]) {
         if self.config == config {
             return;
@@ -430,7 +397,6 @@ impl Desks {
             .collect()
     }
 
-    /// The bar's display assignments and occupied counts in configured order.
     #[cfg(any(test, target_os = "macos"))]
     pub(super) fn bar_rows(&self, screens: &[Screen]) -> Vec<crate::bar::Workspace> {
         let showing: BTreeSet<_> = screens
@@ -455,7 +421,6 @@ impl Desks {
             .collect()
     }
 
-    /// Adds editor-only detail without changing the CLI subscription's revisions.
     pub fn describe(&self, row: &mut Value, screens: &[Screen]) {
         let Some(name) = row["name"].as_str() else {
             return;
@@ -475,7 +440,6 @@ impl Desks {
         }
     }
 
-    /// Records implicit choices so a reorder cannot switch a display.
     pub fn remember_selection(&mut self, screens: &[Screen]) {
         self.current = self.current().to_owned();
         for screen in screens {
@@ -485,9 +449,6 @@ impl Desks {
         }
     }
 
-    /// Runs a desk command. Returns `Ok(None)` when stepping with `--no-wrap`
-    /// is already at the boundary (or when no desks are configured), leaving
-    /// selection, back history and focus unchanged.
     pub fn switch(
         &mut self,
         command: &str,
@@ -530,7 +491,6 @@ impl Desks {
         let screen = self.config.named[self.config.index(&name).unwrap()]
             .screen(screens)
             .ok_or("No display is available.")?;
-        // `desk-send` keeps the selection, so focus stays on this desk.
         let stay = command == "desk-send";
         let send = stay || command == "desk-send-and-follow";
         let all = command == "desk-move-all-then-switch";
@@ -561,9 +521,6 @@ impl Desks {
                 moves.push(m);
             }
         }
-        // The desk to show on top: the destination, or for `desk-send` this
-        // desk, so focus and the top of the stack do not follow the window
-        // that was sent. Its last-focused window still here gets focus.
         let shown = if stay { current } else { name };
         let display = self.config.named[self.config.index(&shown).unwrap()]
             .screen(screens)
@@ -580,7 +537,6 @@ impl Desks {
             .collect();
         let history = self.last.get(&shown).cloned().unwrap_or_default();
         let recency = |id: &WindowId| history.iter().position(|h| h == id);
-        // Least recently focused first, so the most recent ends on top.
         raise.sort_by_key(|id| std::cmp::Reverse(recency(id).unwrap_or(usize::MAX)));
         let eligible = windows
             .iter()
@@ -606,7 +562,6 @@ impl Desks {
         }))
     }
 
-    /// Makes a window the most recent in its desk's focus history.
     fn remember(&mut self, desk: &str, id: WindowId) {
         self.forget(id);
         let history = self.last.entry(desk.to_owned()).or_default();
@@ -614,7 +569,6 @@ impl Desks {
         history.truncate(HISTORY);
     }
 
-    /// Drops a window from every desk's focus history.
     fn forget(&mut self, id: WindowId) {
         for history in self.last.values_mut() {
             history.retain(|w| *w != id);
@@ -622,17 +576,10 @@ impl Desks {
         self.last.retain(|_, history| !history.is_empty());
     }
 
-    /// Records where focus is after a desk command, whether or not the
-    /// window asked for took it, so the next observation does not select
-    /// a desk again because of the focus the command left behind.
     pub fn acknowledge_focus(&mut self, focused: Option<WindowId>) {
         self.observed_focus = focused;
     }
 
-    /// Move on-screen only. On a topology change, rehome the windows of
-    /// desks whose resolved monitor changed, keeping other displays still.
-    /// Every affected member is remembered, including windows hidden at the
-    /// change, until it is seen on its desk's display.
     pub fn follow(&mut self, screens: &[Screen], windows: &[Observed]) -> Vec<Move> {
         if screens != self.previous_screens {
             for (id, name) in &self.members {
@@ -789,7 +736,6 @@ mod tests {
             .switch("desk-switch", Some("1"), false, &[], None, &screens)
             .unwrap();
 
-        // Exclusion wins even when the same app is configured as the overlay.
         let windows = [window(9, "OpenWhispr", 1100)];
         let config = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "exclude":[{"appName":"OpenWhispr"}]
@@ -922,18 +868,15 @@ mod tests {
                 .is_empty()
         );
 
-        // The built-in display goes away while the desk 7 window is minimised.
         let remaining = &screens[..1];
         assert!(
             desks
                 .follow(remaining, std::slice::from_ref(&editor))
                 .is_empty()
         );
-        // It reappears on a later tick, still off every display.
         let first = desks.follow(remaining, &[editor.clone(), chat.clone()]);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].id, 2);
-        // The application refuses the move, so the next tick tries again.
         let retry = desks.follow(remaining, &[editor.clone(), chat.clone()]);
         assert_eq!(retry, first);
         chat.frame = retry[0].frame;
@@ -943,7 +886,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Reconnected while minimised: reopening sends it back to its desk.
         assert!(
             desks
                 .follow(&screens, std::slice::from_ref(&editor))
@@ -954,7 +896,6 @@ mod tests {
         let (x, y) = back[0].frame.centre();
         assert!(screens[1].work_area.contains(x, y));
 
-        // A window that never fits is left where it settled after a few tries.
         for _ in 1..REHOME_ATTEMPTS {
             assert_eq!(
                 desks
@@ -998,7 +939,6 @@ mod tests {
         assert_eq!(view.selected["ext"], "1");
         assert_eq!(view.displays["7"], "int");
         assert_eq!(view.members[&1], "7");
-        // Desk 7 is not current, so nothing remembers window 1 as its focus.
         assert!(!desks.last.contains_key("7"));
         assert!(sent.raise.is_empty());
         assert!(
@@ -1010,7 +950,6 @@ mod tests {
 
     #[test]
     fn desks_remember_their_focus_order_and_raise_their_windows_under_it() {
-        // Desk 1 holds Edge (1), A (2) and B (3) on HISENSE.
         let windows = [
             window(1, "Edge", 10),
             window(2, "A", 20),
@@ -1025,16 +964,12 @@ mod tests {
         desks.observe(&windows, Some(3), &screens);
         desks.observe(&windows, Some(2), &screens);
         desks.assign(4, "1");
-        // Sending A leaves B, the last focused window still on desk 1, with
-        // focus, and raises Edge over the window sent.
         let sent = desks
             .switch("desk-send", Some("2"), false, &windows, Some(2), &screens)
             .unwrap()
             .unwrap();
         assert_eq!(sent.focus, Some(3));
         assert_eq!(sent.raise, [1]);
-        // Back on desk 1, its windows on HISENSE rise least recent first and
-        // the most recent takes focus; window 4 is on another display.
         desks.observe(&windows, Some(1), &screens);
         desks.observe(&windows, Some(3), &screens);
         desks
@@ -1075,7 +1010,6 @@ mod tests {
         assert_eq!(display("u2720").as_deref(), Some("b"));
         assert_eq!(display("hisense").as_deref(), Some("a"));
         assert_eq!(display("55").as_deref(), Some("d"));
-        // A part two displays share falls back to the primary display.
         assert_eq!(display("dell").as_deref(), Some("a"));
         assert_eq!(display("").as_deref(), Some("a"));
     }
@@ -1095,7 +1029,6 @@ mod tests {
         desks.follow(&screens, &windows);
         assert_eq!(desks.view(&screens).selected["ext"], "Code");
 
-        // Chat falls back onto the primary display, which keeps Code shown.
         let remaining = &screens[..1];
         desks.reconcile_selection(remaining);
         let view = desks.view(remaining);
@@ -1110,7 +1043,6 @@ mod tests {
         assert_eq!(view.members[&1], "Code");
         assert_eq!(view.members[&2], "Chat");
 
-        // A window the tiler moved to another desk is recorded there.
         desks.assign(1, "Chat");
         desks.assign(2, "Absent");
         assert_eq!(desks.members[&1], "Chat");
@@ -1211,7 +1143,6 @@ mod tests {
             ..Default::default()
         };
         desks.observe(&windows, Some(1), &screens);
-        // Step forward to Alpha, then back to Zeta so back history holds Alpha.
         desks
             .switch("desk-next", None, true, &windows, Some(1), &screens)
             .unwrap()
@@ -1224,7 +1155,6 @@ mod tests {
         assert_eq!(desks.current(), "Zeta");
         assert_eq!(desks.previous, "Alpha");
         let before = desks.snapshot(&screens);
-        // First boundary: no-op, preserving focus, back history and monitor selection.
         assert!(
             desks
                 .switch("desk-previous", None, true, &windows, Some(1), &screens)
@@ -1235,7 +1165,6 @@ mod tests {
         assert_eq!(desks.previous, "Alpha");
         assert_eq!(desks.snapshot(&screens), before);
 
-        // Step across to the last workspace (Notes on int) and hit the far end.
         desks
             .switch("desk-next", None, true, &windows, Some(1), &screens)
             .unwrap()
@@ -1261,7 +1190,6 @@ mod tests {
         assert_eq!(desks.view(&screens).selected["int"], "Notes");
         assert_eq!(desks.snapshot(&screens), at_end);
 
-        // Default wrapping still wraps from Notes back to Zeta and vice versa.
         desks
             .switch("desk-next", None, false, &windows, Some(2), &screens)
             .unwrap()
@@ -1279,7 +1207,6 @@ mod tests {
     #[test]
     fn no_wrap_handles_single_and_empty_workspaces() {
         let screens = screens();
-        // Single workspace (with no windows): both ends are bounded no-ops.
         let mut single = Desks {
             config: Config::parse(Some(
                 &json!({"named": [{"name": "Solo", "display": "ext"}]}),
@@ -1302,7 +1229,6 @@ mod tests {
         assert_eq!(single.current(), "Solo");
         assert_eq!(single.previous, "");
 
-        // Empty workspace list: stepping never panics and returns a no-op.
         let mut empty = Desks {
             config: Config {
                 named: Vec::new(),

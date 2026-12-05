@@ -14,12 +14,10 @@ interface MenuSnapshot {
   activation: number;
 }
 
-/** Settings from the backend, or the defaults when it sends something else. */
 function usable(settings: MenuSettings | null | undefined): MenuSettings {
   return settings && typeof settings === "object" ? { ...DEFAULT_MENU_SETTINGS, ...settings } : DEFAULT_MENU_SETTINGS;
 }
 
-/** The overlay window: shows the leader the backend opened, or the first saved one. */
 export default function OverlayWindow() {
   const [platform, setPlatform] = useState<Platform>("macos");
   const [menu, setMenu] = useState<MenuSnapshot>(() => ({ leader: newLeader("Leader"), path: [], activation: 0 }));
@@ -29,7 +27,6 @@ export default function OverlayWindow() {
     runtime({ kind: "platform" }).then(setPlatform).catch(() => {});
   }, []);
 
-  // The window is see-through so the glass behind the panel shows.
   useEffect(() => {
     document.documentElement.classList.add("overlay-window");
     return () => document.documentElement.classList.remove("overlay-window");

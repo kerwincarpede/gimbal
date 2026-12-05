@@ -15,19 +15,11 @@ interface Props {
   platform: Platform;
   revision?: string;
   initialPath?: string[];
-  /** How the menu looks on this computer. */
   settings?: MenuSettings;
 }
 
-/** How long a chosen row flashes before the backend runs it and closes the menu. */
 const FLASH_MS = 140;
 
-/**
- * The leader overlay: a glass panel naming its leader in this computer's
- * style (Glass list, Key grid, Dock or Ring), as see-through, round and
- * lively as its settings say. Hints follow the leader's
- * own setting. Keys only navigate here; running an action is the backend's job.
- */
 export default function Overlay({ leader, platform, revision, initialPath, settings = DEFAULT_MENU_SETTINGS }: Props) {
   const motion = effectiveMotion(settings.motion);
   const [path, setPath] = useState<string[]>(() => initialPath ?? []);
@@ -35,11 +27,7 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
   const [feedback, setFeedback] = useState<string | null>(null);
   const [typed, setTyped] = useState(0);
   const [firing, setFiring] = useState<string | null>(null);
-  // A result reported after the menu closed is only read: keys never run
-  // or navigate from it until a trigger opens the menu again.
   const [reporting, setReporting] = useState(false);
-  // Keys reach the menu only while it has focus, and `autoFocus` does not
-  // focus a div, so it is focused each time the overlay opens.
   const root = useRef<HTMLDivElement>(null);
   const focus = useCallback(() => root.current?.focus(), []);
 
@@ -58,7 +46,6 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
         reset(event.payload?.path ?? []);
         focus();
       }),
-      // A run that failed after the overlay closed reopens it with the reason.
       listen<string>(ERROR_EVENT, (event) => {
         setFeedback(event.payload);
         setReporting(true);
@@ -70,7 +57,6 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
     };
   }, [reset, focus]);
 
-  // Each key restarts the delay; the path stays where it is.
   useEffect(() => {
     if (leader.helpMode !== "delayed" || helpShown) return;
     const timer = setTimeout(() => setHelpShown(true), leader.helpDelayMs);
@@ -82,7 +68,6 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
     setFeedback(`Opening ${label}`);
     const send = () => {
       reset();
-      // A refusal (such as an unavailable action) comes back while the overlay is still open.
       request(revision ? { kind: "run", leaderId: leader.id, keys, revision } : { kind: "run", leaderId: leader.id, keys })
         .catch((error: unknown) => setFeedback(String(error)));
     };
@@ -112,7 +97,6 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
         break;
       case "unknown":
         setFeedback(`Nothing on ${keyText(next.key, platform)}`);
-        // A gentle shake; you keep your place.
         if (motion === "lively" && typeof root.current?.animate === "function") {
           root.current.animate(
             [{ transform: "none" }, { transform: "translateX(-5px)" }, { transform: "translateX(4px)" }, { transform: "translateX(-2px)" }, { transform: "none" }],
@@ -132,15 +116,11 @@ export default function Overlay({ leader, platform, revision, initialPath, setti
 
   const onKey = (event: KeyboardEvent) => {
     event.preventDefault();
-    // Shift on its own is not a choice; the `?` it produces is. A numpad
-    // digit is its own key, apart from the digit above the letters.
     const key = isModifierKey(event.key) ? null : menuKeyOf(event, platform);
     if (key) press(key);
   };
 
   const showing = !reporting && (leader.helpMode === "always" || (leader.helpMode !== "never" && helpShown));
-  // The menu takes keys out of sight (on a Mac) and comes into view only as
-  // a reminder: once its hints are due, or when a key needs an answer.
   const answering = reporting || (feedback !== null && firing === null);
   const seen = showing || answering;
   useEffect(() => {

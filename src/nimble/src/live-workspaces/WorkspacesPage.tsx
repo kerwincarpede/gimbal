@@ -30,7 +30,6 @@ import "./setup.css";
 type SetupPage = "displays" | "layout" | "keys" | "rules" | "spacing" | "events";
 type Selection = { workspace: string; index: number } | { setup: SetupPage } | null;
 
-/** Set once the upgrade notice is dismissed on this computer. */
 const UPGRADE_DISMISSED_KEY = "nimble.workspaces.upgradeNoticeDismissed";
 
 function DisplaysInspector({ snapshot, saveStatus }: { snapshot: WorkspaceSnapshot; saveStatus: ReactNode }) {
@@ -74,7 +73,6 @@ function useWorkspaceSnapshot() {
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  // Invalidate old background reads when a newer read or a save begins.
   const generation = useRef(0);
   const accept = (next: WorkspaceSnapshot) => {
     generation.current += 1;
@@ -121,7 +119,6 @@ function useWorkspaceSnapshot() {
 }
 
 export default function WorkspacesPage({ start = null }: {
-  /** A Setup page to open first, such as App rules from a Bench's Arrange warning. */
   start?: "rules" | null;
 } = {}) {
   const { platform } = useHost();
@@ -140,10 +137,8 @@ export default function WorkspacesPage({ start = null }: {
   const [detail, setDetail] = useState(!!start);
   const list = useRef<HTMLDivElement>(null);
   const setupButtons = useRef<Partial<Record<SetupPage, HTMLButtonElement | null>>>({});
-  // The latest snapshot, so queued setup saves build on each other.
   const latest = useRef<WorkspaceSnapshot | null>(null);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
-  /** Runs an operation after the ones before it, tracking writes for the save status. */
   const queue = useCallback(<T,>(task: () => Promise<T>, writesConfig = true) => {
     if (writesConfig) setPendingSaves((count) => count + 1);
     const run = saves.current.catch(() => {}).then(task);
@@ -169,14 +164,10 @@ export default function WorkspacesPage({ start = null }: {
   useEffect(() => {
     latest.current = snapshot;
   }, [snapshot]);
-  // A saved snapshot is the base of the next queued save at once, before
-  // the page renders it.
   const accept = useCallback((next: WorkspaceSnapshot) => {
     latest.current = next;
     show(next);
   }, [show]);
-  // Rule saves share the queue; the page reads the new rules before the
-  // next setup save writes tiling.toml.
   const rulesRevision = useCallback(() => latest.current?.revision, []);
   const rulesSaved = useCallback(async () => accept(await liveWorkspaces({ kind: "load" })), [accept]);
   const rules = useAppRules({ queue, revision: rulesRevision, saved: rulesSaved });
@@ -186,7 +177,6 @@ export default function WorkspacesPage({ start = null }: {
   if (selection && "workspace" in selection) {
     selected = rows.findIndex((row) => row.name === selection.workspace);
     if (selected < 0) {
-      // Keep the previous position when a reload removes this Workspace.
       selected = Math.min(selection.index, rows.length - 1);
       setSelection(selected >= 0 ? { workspace: rows[selected].name, index: selected } : null);
       setCursor(selected >= 0 ? selected : null);
@@ -219,7 +209,6 @@ export default function WorkspacesPage({ start = null }: {
     if (focusId) requestAnimationFrame(() => document.getElementById(focusId)?.focus());
   };
 
-  // Keep the Workspace controls busy until their queued operations finish.
   const queueEdit = (task: () => Promise<void>, writesConfig = true) => {
     setPendingEdits((count) => count + 1);
     return queue(task, writesConfig).finally(() => setPendingEdits((count) => count - 1));
@@ -270,7 +259,6 @@ export default function WorkspacesPage({ start = null }: {
       setFailure({ message: String(error), kind: "management" });
     }
   }, false);
-  /** Saves the tiling namespace from the setup screens, one save at a time. */
   const saveSettings: SetupProps["save"] = (update) => queue(async () => {
     const base = latest.current;
     if (!base) return false;
@@ -280,7 +268,6 @@ export default function WorkspacesPage({ start = null }: {
       const { revision } = await saveTiling(next, base.revision);
       accept({ ...base, tiling: next, revision });
       setAnnouncement("Saved to tiling.toml.");
-      // Keys and links in the list come from the backend.
       void reload();
       return true;
     } catch (error) {

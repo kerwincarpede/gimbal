@@ -1,34 +1,26 @@
-//! The last 12 hours of battery charge for the Battery panel, kept in memory.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::collections::VecDeque;
 
 use serde::Serialize;
 
-/// How often the history keeps a sample, in seconds.
 pub(super) const INTERVAL: i64 = 30 * 60;
-/// How far back the history reaches, in seconds.
 pub(super) const SPAN: i64 = 12 * 60 * 60;
 
-/// One kept charge reading. Mirrored by `DeviceBatterySample`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BatterySample {
-    /// Unix seconds.
     pub at: i64,
     pub percent: u8,
     pub charging: bool,
 }
 
-/// Charge samples at most every 30 minutes over the last 12 hours.
 #[derive(Debug, Default)]
 pub(super) struct BatteryHistory {
     samples: VecDeque<BatterySample>,
 }
 
 impl BatteryHistory {
-    /// Keeps a reading if 30 minutes have passed since the last kept one,
-    /// and drops samples older than 12 hours.
     pub(super) fn record(&mut self, sample: BatterySample) {
         if self
             .samples
@@ -36,7 +28,6 @@ impl BatteryHistory {
             .is_none_or(|last| sample.at - last.at >= INTERVAL || sample.at < last.at)
         {
             if self.samples.back().is_some_and(|last| sample.at < last.at) {
-                // The clock went back: start again rather than draw out of order.
                 self.samples.clear();
             }
             self.samples.push_back(sample);
@@ -50,8 +41,6 @@ impl BatteryHistory {
         }
     }
 
-    /// The kept samples, oldest first, ending with the live reading, which
-    /// is shown but not kept.
     pub(super) fn with_current(&self, current: Option<BatterySample>) -> Vec<BatterySample> {
         let mut samples: Vec<_> = self.samples.iter().copied().collect();
         if let Some(current) = current {
@@ -64,7 +53,6 @@ impl BatteryHistory {
         samples
     }
 
-    /// The kept samples, oldest first.
     #[cfg(test)]
     fn samples(&self) -> Vec<BatterySample> {
         self.with_current(None)
@@ -116,7 +104,6 @@ mod tests {
         let shown = history.with_current(Some(live));
         assert_eq!(shown, [at(0, 15), live]);
         assert_eq!(history.samples(), [at(0, 15)]);
-        // A live reading at the same moment replaces the kept one.
         assert_eq!(history.with_current(Some(at(0, 16))), [at(0, 16)]);
     }
 

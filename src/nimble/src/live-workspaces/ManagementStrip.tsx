@@ -6,16 +6,11 @@ import { useOpenSettings } from "../app/openSettings";
 import type { Management, ManagementStatus } from "./api";
 import { SHAPES, stripState } from "./managementState";
 
-/**
- * The strip at the top of Workspaces: what Nimble is doing with your
- * windows, why, and the safe thing to do next.
- */
 export default function ManagementStrip({ status, empty, busy, manage, refresh, openCode, openKeys }: {
   status: ManagementStatus;
   empty: boolean;
   busy: boolean;
   manage: (action: Management) => void;
-  /** Reads the status again, for Check again. */
   refresh: () => void;
   openCode: () => void;
   openKeys: () => void;
@@ -60,7 +55,6 @@ export default function ManagementStrip({ status, empty, busy, manage, refresh, 
   return (
     <section className={`ws-strip ${state.shape}`} aria-label="Window management">
       <div>
-        {/* Read once when the state changes, not on every count update. */}
         <strong role="status"><span className={state.shape === "on" ? "ws-state" : state.shape === "attention" ? "ws-warn" : "ws-muted"} aria-hidden="true">{SHAPES[state.shape]} </span>{state.heading}</strong>
         <div className="ws-muted" id={reasonId}>{state.primary === "enable" && busy
           ? "Wait for the current change to finish."

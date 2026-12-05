@@ -1,4 +1,3 @@
-/* The AI usage panel, as the studio draws it: one compact row per limit. */
 .bar-ai-columns,
 .bar-ai-limit {
   display: grid;
@@ -95,15 +94,12 @@
   list-style: none;
 }
 
-/* Each provider's bars take its colour from ai-usage.css; a low balance
-   shows in its figure. */
 .bar-ai-provider:not([data-provider="claude"], [data-provider="codex"], [data-provider="copilot"], [data-provider="antigravity"]) { --ai-brand: var(--p-ink); }
 
 .bar-ai-limit { --ai-colour: var(--p-ink); }
 .bar-ai-limit[data-tone="warn"] { --ai-colour: var(--p-warn); }
 .bar-ai-limit[data-tone="bad"] { --ai-colour: var(--p-bad); }
 
-/* The label wraps rather than truncates, so no two limits read alike. */
 .bar-ai-limit-name {
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -111,7 +107,6 @@
 
 .bar-ai-limit-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Limits of one model group sit under its name, so each row stays one line. */
 .bar-ai-group {
   margin-block-start: 2px;
   color: var(--p-ink-2);
@@ -156,7 +151,6 @@
   transition: inline-size 300ms var(--ease);
 }
 
-/* The balance you would have left if you used it evenly until the reset. */
 .bar-ai-pace {
   position: absolute;
   z-index: 1;

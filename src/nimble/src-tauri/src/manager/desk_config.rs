@@ -1,18 +1,10 @@
-//! The `desks` table of tiling.toml as plain data: compiled on every
-//! system, so its schema and its check are the same everywhere, although
-//! only macOS and Linux run desks.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Maximum number of `enter` or `leave` actions on one Workspace.
 pub(crate) const MAX_ACTIONS: usize = 50;
 
-/// Whether a Workspace action runs on entering or leaving the Workspace.
-///
-/// Mirrors `ActionTrigger` in `src/live-workspaces/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ActionTrigger {
@@ -29,7 +21,6 @@ impl ActionTrigger {
     }
 }
 
-/// Checks a URL action uses an allowed scheme (`http`, `https`, or `mailto`).
 pub(crate) fn valid_workspace_url(url: &str) -> bool {
     let url = url.trim();
     if !crate::runtime::action::valid_url(url) {
@@ -48,28 +39,26 @@ pub(crate) fn valid_workspace_url(url: &str) -> bool {
     }
 }
 
-/// One action a Workspace runs when you switch to it or leave it on macOS.
-///
-/// Mirrors `WorkspaceAction` in `src/live-workspaces/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum WorkspaceAction {
-    /// Run a shell command with `sh -c`.
-    Command { command: String },
-    /// Warm-switch to a saved Bench by name.
-    Bench { bench: String },
-    /// Open an app by macOS bundle ID or name.
+    Command {
+        command: String,
+    },
+    Bench {
+        bench: String,
+    },
     App {
         app: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Open an `http:`, `https:` or `mailto:` URL with the system handler.
-    Url { url: String },
+    Url {
+        url: String,
+    },
 }
 
 impl WorkspaceAction {
-    /// Returns a trimmed copy suitable for saving.
     pub(crate) fn normalised(&self) -> Self {
         match self {
             Self::Command { command } => Self::Command {
@@ -92,7 +81,6 @@ impl WorkspaceAction {
         }
     }
 
-    /// Checks this action has a non-empty target (and a valid URL for URL actions).
     pub(crate) fn validate(&self) -> Result<(), String> {
         match self {
             Self::Command { command } if command.trim().is_empty() => {
@@ -109,7 +97,6 @@ impl WorkspaceAction {
         }
     }
 
-    /// The command text if this action runs a shell command.
     pub(crate) fn command_script(&self) -> Option<&str> {
         match self {
             Self::Command { command } => Some(command.as_str()),
@@ -118,33 +105,23 @@ impl WorkspaceAction {
     }
 }
 
-// Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub(crate) struct Named {
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) display: String,
-    /// The desk's colour for the focus highlight, as `#rrggbb`. Without
-    /// one, desks cycle the plate colours by position.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) color: Option<String>,
-    /// Actions run in order after settling on this Workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) enter: Vec<WorkspaceAction>,
-    /// Actions run in order after leaving this Workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) leave: Vec<WorkspaceAction>,
 }
 
-/// The plate colours desks without their own colour cycle through.
-// Only macOS and Linux run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const PLATE_COLORS: usize = 6;
 
-/// The colour the focus highlight uses for the desk at `position` in
-/// `[[desks.named]]`: its own `#rrggbb`, else the plate colour its position
-/// cycles to, as a CSS variable.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn desk_color(named: &[Named], position: usize) -> Option<String> {
     let desk = named.get(position)?;
@@ -154,12 +131,10 @@ pub(crate) fn desk_color(named: &[Named], position: usize) -> Option<String> {
     })
 }
 
-/// Whether `color` is `#rrggbb`.
 pub(crate) fn is_hex_color(color: &str) -> bool {
     color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-// Only macOS and Linux read the fields and run desks.
 #[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -169,7 +144,6 @@ pub(crate) struct Config {
 }
 
 impl Config {
-    /// Defaults used by releases before Workspaces became opt-in.
     pub(crate) fn legacy() -> Self {
         Self {
             named: (1..=7)
@@ -187,8 +161,6 @@ impl Config {
 }
 
 impl Config {
-    /// Uses the displays settings.toml names for desks, from its
-    /// `deskDisplays` setting (desk name to display).
     #[cfg(any(unix, test))]
     pub fn with_displays(mut self, displays: Option<&Value>) -> Self {
         let Some(displays) = displays.and_then(Value::as_object) else {
@@ -208,8 +180,6 @@ impl Config {
         };
         let config: Self = serde_json::from_value(value.clone())
             .map_err(|e| format!("Invalid workspace settings: {e}"))?;
-        // Names differing only in case stay readable, as in earlier releases.
-        // The editor refuses them for new and renamed Workspaces.
         let mut names = BTreeSet::new();
         if config
             .named

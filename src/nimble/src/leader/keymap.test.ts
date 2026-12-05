@@ -157,7 +157,6 @@ describe("convertItem", () => {
       profileId: "",
       mode: "switch",
     });
-    // Both legacy default labels still count as following their target.
     for (const label of ["Launch workspace", "Launch bench"]) {
       expect(
         convertItem({ type: "workspace", key: "l", label, profileId: "work", mode: "activate" }, "switch", "macos", "Work"),
@@ -245,7 +244,6 @@ describe("insertAt", () => {
     const next = insertAt(tree, ["o", "d"], action("n"), 0);
     expect(keys((itemAt(next, ["o", "d"]) as Extract<MenuItem, { type: "submenu" }>).items)).toEqual(["n", "x"]);
     expect(next[0]).toBe(tree[0]);
-    // A key that is not a menu takes nothing.
     expect(insertAt(tree, ["a"], action("n"))).toEqual(tree);
   });
 });

@@ -30,7 +30,6 @@ describe("menu tree helpers", () => {
     const next = replaceAt(tree, ["o", "i"], [action("z")]);
     expect(next[0]).toEqual({ type: "submenu", key: "o", label: "Open", items: [{ type: "submenu", key: "i", label: "Inner", items: [action("z")] }] });
     expect(next[1]).toBe(tree[1]);
-    // A path through an action changes nothing.
     expect(replaceAt([action("a")], ["a"], [action("z")])).toEqual([action("a")]);
   });
 

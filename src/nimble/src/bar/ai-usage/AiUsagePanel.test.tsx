@@ -29,18 +29,14 @@ it("lists each provider's limits with balance, reset time and pace line", async 
   panel();
   const claude = await screen.findByRole("region", { name: "Claude" });
   const dialog = screen.getByRole("dialog", { name: "AI usage" });
-  // The header says when the providers were last checked.
   expect(within(dialog).getByRole("heading", { name: "AI usage" }).parentElement).toHaveTextContent("AI usageChecked 1 min ago");
   expect(within(claude).getByText("Max")).toBeInTheDocument();
   expect(within(claude).getByText("64%")).toBeInTheDocument();
   expect(within(claude).getByText("2 h 10 min")).toBeInTheDocument();
   expect(within(claude).getByRole("img", { name: "Weekly: 64% left" })).toBeInTheDocument();
   expect(within(claude).getByTestId("pace")).toHaveStyle({ insetInlineStart: "50%" });
-  // One compact row per limit, and no separate lowest-balance card.
   expect(screen.queryByRole("region", { name: "Lowest balance" })).not.toBeInTheDocument();
-  // The pace tick explains itself in each meter's label, so no legend shows.
   expect(within(dialog).queryByText("Even use until the reset")).not.toBeInTheDocument();
-  // The native bar handles panel-open checks; mounting reads the cached state.
   const commands = calls.map(({ cmd }) => cmd);
   expect(commands).toContain("ai_usage");
   expect(commands).not.toContain("ai_usage_refresh");

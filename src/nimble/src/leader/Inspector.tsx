@@ -25,16 +25,12 @@ interface LeaderProps {
   leader: Leader;
   leaders: Leader[];
   status: LeaderStatus | null;
-  /** The leader is saved as shown, so Try it opens what you see. */
   saved: boolean;
   onChange: (leader: Leader) => void;
-  /** Removes the leader. Without it, as for a leader being added, there is no Remove. */
   onRemove?: () => void;
-  /** The control the leader dialogue focuses when it opens. */
   autoFocus?: "name" | "key";
 }
 
-/** A leader's settings, as the leader dialogue shows them: its name, its key, how it opens and its hints. */
 export function LeaderSettings({ leader, leaders, status, saved, onChange, onRemove, autoFocus }: LeaderProps) {
   const { platform, wayland } = useHost();
   const openSettings = useOpenSettings();
@@ -75,8 +71,6 @@ export function LeaderSettings({ leader, leaders, status, saved, onChange, onRem
 
   const record = (event: KeyboardEvent) => {
     if (!listening) return;
-    // While recording, every key is the leader's, Tab and Esc included: keep
-    // them from moving focus or closing the dialogue around the keycap.
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -273,7 +267,6 @@ interface ItemProps {
   onOpen: () => void;
 }
 
-/** One menu item: its key, label, what it does and its key path. */
 export function ItemSettings({ item, path, leader, siblings, profiles, onChange, onDelete, onOpen }: ItemProps) {
   const { platform, wayland } = useHost();
   const ids = useId();

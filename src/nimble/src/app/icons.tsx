@@ -1,4 +1,3 @@
-/** The 16 px line icons the window uses, drawn with the current colour. */
 const PATHS = {
   app: <><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M2 6h12" /></>,
   folder: <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />,
@@ -46,7 +45,6 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-/** A decorative line icon; the control around it carries the label. */
 export function Icon({ name, className = "" }: { name: IconName; className?: string }) {
   return (
     <svg className={`i ${className}`.trim()} viewBox="0 0 16 16" aria-hidden="true">
@@ -55,7 +53,6 @@ export function Icon({ name, className = "" }: { name: IconName; className?: str
   );
 }
 
-/** The six-dot drag handle. */
 export function Grip() {
   return (
     <svg className="i fill" viewBox="0 0 16 16" aria-hidden="true">

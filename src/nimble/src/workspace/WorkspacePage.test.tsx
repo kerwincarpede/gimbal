@@ -72,7 +72,6 @@ interface Options {
   leaders?: Leader[];
   installed?: (app: AppId) => boolean;
   open?: () => OpenWindows;
-  /** What the `activation` status query answers. */
   activation?: () => Activation | null;
   activate?: () => Activation;
   switch?: () => Activation;
@@ -81,14 +80,11 @@ interface Options {
   activity?: () => ActivityEntry[];
   load?: (count: number) => WorkspaceSnapshot;
   snapshot?: Partial<WorkspaceSnapshot>;
-  /** Refuses every save with this message, as for a broken workspaces.toml. */
   refuse?: string;
   benchFile?: "benches" | "workspaces";
-  /** Bundle IDs App rules exclude. */
   excluded?: string[];
 }
 
-/** A stateful backend: saves become the next load, each with a new revision. */
 function backend(options: Options = {}) {
   let revision = 1;
   let loads = 0;
@@ -182,14 +178,12 @@ function requests(calls: CommandCall[], kind: WorkspaceRequest["kind"]): Workspa
     .filter((request) => request.kind === kind);
 }
 
-/** The profiles the last save sent. */
 function lastSaved(calls: CommandCall[]): Profile[] {
   const saves = requests(calls, "save");
   const last = saves[saves.length - 1];
   return last?.kind === "save" ? last.config.profiles : [];
 }
 
-/** The last item of the first workspace the last save sent. */
 function lastItem(calls: CommandCall[]): Action | undefined {
   const items = lastSaved(calls)[0]?.items ?? [];
   return items[items.length - 1];
@@ -202,14 +196,12 @@ function toasts() {
 const inspector = () => screen.getByRole("region", { name: "Selected Bench" });
 const list = () => screen.getByRole("list", { name: "Bench list" });
 
-/** The list row for the bench called `name`. */
 function row(name: string): HTMLElement {
   const found = within(list()).getAllByRole("button").find((button) => button.querySelector("b")?.textContent === name);
   if (!found) throw new Error(`No row for ${name}`);
   return found;
 }
 
-/** Waits for the list and the inspector to show. */
 async function loaded() {
   await screen.findByRole("list", { name: "Bench list" });
 }
@@ -335,7 +327,6 @@ describe("WorkspacePage", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "Bench name" }), { key: "Enter" });
     await waitFor(() => expect(requests(calls, "save")).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole("button", { name: "Open in editor" })).toBeEnabled());
-    // The refusal under the title shows the file name as code.
     expect(within(inspector()).getAllByText("workspaces.toml", { selector: "code" }).length).toBeGreaterThan(0);
   });
 
@@ -364,7 +355,6 @@ describe("WorkspacePage", () => {
     await waitFor(() => expect(lastSaved(calls)[0].name).toBe("Client projects"));
     expect(within(inspector()).getByRole("button", { name: "Client projects. Rename" })).toBeInTheDocument();
 
-    // Blurring with the same name saves nothing new.
     fireEvent.click(screen.getByRole("button", { name: "Client projects. Rename" }));
     fireEvent.blur(screen.getByRole("textbox", { name: "Bench name" }));
     expect(requests(calls, "save")).toHaveLength(1);
@@ -572,7 +562,6 @@ describe("WorkspacePage", () => {
     await waitFor(() => expect(lastItem(calls)?.label).toBe("docker compose up"));
     expect(within(section).getByText("6", { selector: ".count" })).toBeInTheDocument();
 
-    // A Close on the adder adds nothing.
     add(/Website/);
     fireEvent.click(within(section).getByRole("button", { name: "Close" }));
     expect(within(section).queryByLabelText("Address")).not.toBeInTheDocument();

@@ -3,13 +3,11 @@ import { hereName } from "../app/platform";
 import { PLATFORM_NAMES, type Action, type AppId, type Platform } from "../runtime/types";
 import { workspace } from "./api";
 
-/** How ready an item is to open on this computer. */
 export type Health =
   | { kind: "ok"; text: "Ready" }
   | { kind: "missing"; text: string }
   | { kind: "off"; text: string };
 
-/** Health from what the backend reported; anything not checked yet is Ready. */
 export function healthOf(item: Action, platform: Platform, installed: Map<string, boolean>): Health {
   const target = item.targets[platform];
   if (target.type === "unavailable") return { kind: "off", text: `Not set up on ${PLATFORM_NAMES[platform]}` };
@@ -19,15 +17,10 @@ export function healthOf(item: Action, platform: Platform, installed: Map<string
   return { kind: "ok", text: "Ready" };
 }
 
-/** Whether an item needs the user's attention: a missing app. */
 export function needsAttention(health: Health): boolean {
   return health.kind === "missing";
 }
 
-/**
- * Asks the backend which apps resolve here, for every item in `items`, and
- * keeps the answers by app.
- */
 export function useHealthChecks(items: Action[], platform: Platform) {
   const [installed, setInstalled] = useState(new Map<string, boolean>());
   const apps: AppId[] = [];

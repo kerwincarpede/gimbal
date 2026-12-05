@@ -1,4 +1,3 @@
-/* Workspaces: the list on the left, the selected workspace's inspector on the right. */
 .split { display: grid; grid-template-columns: 304px minmax(0, 1fr); height: 100%; }
 .list-pane { border-right: 1px solid var(--line); overflow: auto; padding: 18px 12px 96px; display: flex; flex-direction: column; gap: 10px; }
 .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px; }
@@ -91,7 +90,6 @@
 .nudge > span { flex: 1 1 220px; }
 .nudge > .i { color: var(--signal-2); }
 
-/* Display setups and the arrange canvas. */
 .setups { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tab { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--surface); font-size: 12.5px; font-weight: 550; display: inline-flex; align-items: center; gap: 6px; }
 .tab small { font-family: var(--mono); color: var(--ink-3); font-size: 10.5px; }
@@ -140,7 +138,6 @@
 .win-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .win-acts .faint { font-size: 12px; }
 
-/* Leader Cuts in the inspector. */
 .lc-paths { display: grid; gap: 6px; }
 .lc-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
 .lc-path .faint { margin-right: 4px; }
@@ -157,7 +154,6 @@
 .mk.free:hover { border-color: var(--ink); border-style: solid; color: var(--ink); background: var(--surface); transform: translateY(-1px); }
 .mk.sugg { border: 1.5px solid var(--signal-2); color: var(--ink); background: var(--signal-soft); }
 
-/* Activity. */
 .acts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
 .acts li { display: grid; grid-template-columns: 8px 132px minmax(0, 1fr); gap: 10px; align-items: center; color: var(--ink-2); }
 .acts .d { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
@@ -165,13 +161,11 @@
 .acts .d.info { background: var(--ink-3); }
 .acts b { font-family: var(--mono); font-weight: 500; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
 
-/* The empty state. */
 .emptyws { max-width: 640px; margin: 0 auto; padding: 48px 24px; display: grid; gap: 14px; justify-items: start; }
 .emptyws h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; font-stretch: 86%; }
 .emptyws p { margin: 0; color: var(--ink-2); max-width: 56ch; }
 .empty-art { width: 220px; height: 90px; max-width: 100%; }
 
-/* The New workspace dialog. */
 .steptabs { flex: none; display: flex; gap: 6px; padding: 0 20px 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .stab { display: grid; grid-template-columns: 30px auto; gap: 0 9px; align-items: center; padding: 5px 12px 5px 5px; border-radius: 10px; border: 1px solid transparent; background: transparent; text-align: left; white-space: nowrap; transition: background var(--d2) var(--ease); }
 .stab:hover { background: var(--sunk); }

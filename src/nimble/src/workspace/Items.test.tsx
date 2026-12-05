@@ -34,7 +34,6 @@ interface HarnessProps {
   empty?: string;
 }
 
-/** Holds the items the way the inspector does, so edits show up. */
 function Harness({ initial, health = () => ready, host = { platform: "macos", wayland: false }, onChange, onRemove = () => {}, rerunOnSwitch, onToggleRerun, empty }: HarnessProps) {
   const [items, setItems] = useState(initial);
   return (
@@ -121,7 +120,6 @@ describe("Items", () => {
 
     fireEvent.pointerDown(grip, { button: 0, pointerId: 1 });
     expect(grip.closest("li")).toHaveClass("dragging");
-    // Below the middle of Notes but above the middle of Docs: Figma goes second.
     fireEvent.pointerMove(grip, { clientY: 70 });
     expect(rowLabels()).toEqual(["Notes", "Figma", "Docs"]);
     expect(onChange).not.toHaveBeenCalled();
@@ -140,7 +138,6 @@ describe("Items", () => {
     });
     const grip = screen.getByRole("button", { name: "Move Figma. Use the arrow keys." });
 
-    // A move without a drag, and a right click, do nothing.
     fireEvent.pointerMove(grip, { clientY: 500 });
     fireEvent.pointerUp(grip);
     fireEvent.pointerDown(grip, { button: 2 });

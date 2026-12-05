@@ -1,5 +1,3 @@
-//! Bounded, non-interactive I/O. Never surface provider payloads, CLI output or credentials in errors.
-
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -30,7 +28,6 @@ pub(super) fn command(program: &str) -> Command {
 }
 
 fn tool_path(inherited: Option<&OsStr>, home: Option<&OsStr>) -> OsString {
-    // A relative or empty PATH entry would look for the tool inside the shared /private/tmp.
     let search = command_search_path(inherited, home);
     std::env::join_paths(std::env::split_paths(&search).filter(|path| path.is_absolute()))
         .expect("joining a subset of PATH entries")
@@ -52,7 +49,6 @@ fn connection_error(error: reqwest::Error) -> Error {
     }
 }
 
-/// Executes a fixed HTTPS request without redirecting a user's login.
 pub(super) fn get(url: &str, token: &str, headers: &[(&str, &str)]) -> Result<Value, Error> {
     tauri::async_runtime::block_on(async {
         if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -138,7 +134,6 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            // SAFETY: the process leads its own group. A negative PID signals that group.
             unsafe { libc::kill(-(self.0.id() as libc::pid_t), libc::SIGKILL) };
             let _ = self.0.kill();
             let _ = self.0.wait();
@@ -177,7 +172,6 @@ fn capture_pipe(pipe: impl Read + Send + 'static) -> Receiver<Result<Vec<u8>, Er
 }
 
 fn cli_error(stdout: &[u8], stderr: &[u8]) -> Error {
-    // Inspect diagnostics only to classify them. Never surface raw CLI output.
     for output in [stderr, stdout] {
         let lower = String::from_utf8_lossy(output).to_ascii_lowercase();
         if lower
@@ -193,7 +187,6 @@ fn cli_error(stdout: &[u8], stderr: &[u8]) -> Error {
     Error::SignIn
 }
 
-/// Gets stdout from a CLI, never forwarding stdout or stderr to Nimble's logs.
 pub(super) fn capture(command: &mut Command, timeout: Duration) -> Result<Vec<u8>, Error> {
     let deadline = Instant::now() + timeout;
     let mut process = Process::start(command, Stdio::null(), Stdio::piped())?;

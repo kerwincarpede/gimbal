@@ -1,10 +1,3 @@
-//! Running in the background: closing the main window hides it, a tray or
-//! menu-bar icon reopens it or quits, and Start at login is opt-in.
-//!
-//! Where no tray can be shown, Nimble is reopened by launching it again
-//! (the single-instance plugin shows the running copy), by clicking its Dock
-//! icon on macOS, or through the leader menu.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
@@ -21,7 +14,6 @@ mod login_item;
 #[cfg(target_os = "macos")]
 static LOGIN_ITEM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Registers the existing system login item with a first-launch marker on macOS.
 pub(crate) fn autostart_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     #[cfg(target_os = "macos")]
     let args = Some(vec![login_item::ARG]);
@@ -30,25 +22,19 @@ pub(crate) fn autostart_plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, args)
 }
 
-/// The main window's label.
 pub const MAIN: &str = "main";
 
-/// Whether the tray icon was created.
 #[derive(Default)]
 pub struct BackgroundState {
     tray: AtomicBool,
 }
 
-/// What the page shows about running in the background.
-///
-/// Mirrored by `BackgroundStatus` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundStatus {
     pub tray: bool,
 }
 
-/// What a tray menu item does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Open,
@@ -56,13 +42,8 @@ pub enum TrayCommand {
     Quit,
 }
 
-/// The menu bar icon on macOS: the small mark in black outline, which the menu bar
-/// tints as a template image. Drawn from `icons/source/tray-icon.svg` at
-/// 44 px, which macOS shows at 22 pt: one pixel per Retina pixel.
 pub const MENU_BAR_ICON: &[u8] = include_bytes!("../icons/tray-icon.png");
 
-/// Gives the tray its icon: on macOS the template mark, so it matches the
-/// other menu bar icons; elsewhere the app icon.
 fn with_tray_icon<R: Runtime>(app: &AppHandle<R>, tray: TrayIconBuilder<R>) -> TrayIconBuilder<R> {
     if cfg!(target_os = "macos")
         && let Ok(icon) = tauri::image::Image::from_bytes(MENU_BAR_ICON)
@@ -75,7 +56,6 @@ fn with_tray_icon<R: Runtime>(app: &AppHandle<R>, tray: TrayIconBuilder<R>) -> T
     }
 }
 
-/// The tray item with `id`, if it is one of Nimble's.
 pub fn tray_command(id: &str) -> Option<TrayCommand> {
     match id {
         "open" => Some(TrayCommand::Open),
@@ -85,25 +65,19 @@ pub fn tray_command(id: &str) -> Option<TrayCommand> {
     }
 }
 
-/// Shows and focuses the main window inside its display's tiling area.
 pub fn reopen<R: Runtime>(app: &AppHandle<R>) {
     crate::main_window::show(app);
 }
 
-/// Quits for real, releasing any keys the leader holds first.
 pub fn quit<R: Runtime>(app: &AppHandle<R>) {
     crate::leader::dismiss(app);
     app.exit(0);
 }
 
-/// Whether the window close should hide instead. Only the main window
-/// closes to the background; the overlay is never closed by the user.
 pub fn hides_on_close(label: &str) -> bool {
     label == MAIN || label == crate::leader::OVERLAY
 }
 
-/// The window-event hook: closing hides instead of quitting, and the
-/// overlay closes its menu when the user clicks away from it.
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } if hides_on_close(window.label()) => {
@@ -113,7 +87,6 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
         WindowEvent::Focused(false) if dismisses_on_blur(window.label()) => {
             crate::leader::on_blur(window.app_handle());
         }
-        // A zoom, drag or resize ends inside the tiling area, as tiled windows do.
         WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == MAIN => {
             crate::main_window::settle(window.app_handle());
         }
@@ -121,13 +94,10 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
     }
 }
 
-/// Whether losing focus closes the window's menu: only the overlay's.
 pub fn dismisses_on_blur(label: &str) -> bool {
     label == crate::leader::OVERLAY
 }
 
-/// What the first launch does with its arguments: `--leader` (a desktop
-/// shortcut on Wayland) opens the leader menu instead of the main window.
 pub fn on_first_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     if opens_leader(args) {
         if let Some(window) = app.get_webview_window(MAIN) {
@@ -137,14 +107,10 @@ pub fn on_first_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     }
 }
 
-/// Whether the launch arguments ask for the leader menu.
 pub fn opens_leader(args: &[String]) -> bool {
     args.iter().any(|a| a == crate::leader::ACTIVATE_ARG)
 }
 
-/// What a second launch does: opens the leader menu when launched with the
-/// activation argument (a desktop shortcut on Wayland), otherwise reopens
-/// the main window.
 pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     if opens_leader(args) {
         crate::leader::activate(app);
@@ -153,8 +119,6 @@ pub fn on_second_launch<R: Runtime>(app: &AppHandle<R>, args: &[String]) {
     }
 }
 
-/// Creates the tray icon. A desktop without a tray leaves the other reopen
-/// routes, and the page says so.
 pub fn start<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(not(target_os = "macos"))]
     apply_start_at_login(app);
@@ -204,8 +168,6 @@ pub fn start<R: Runtime>(app: &AppHandle<R>) {
         .store(created, Ordering::Relaxed);
 }
 
-/// Whether the tray icon is showing. Creating it succeeds on Linux even
-/// where no tray host runs to show it, so the host is checked too.
 pub async fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
     let created = app.state::<BackgroundState>().tray.load(Ordering::Relaxed);
     BackgroundStatus {
@@ -213,15 +175,10 @@ pub async fn status<R: Runtime>(app: &AppHandle<R>) -> BackgroundStatus {
     }
 }
 
-/// Whether an icon that was `created` is seen, given whether a tray host
-/// is running (`None` where the system always shows it).
 pub fn tray_shown(created: bool, host: Option<bool>) -> bool {
     created && host.unwrap_or(true)
 }
 
-/// Whether a Linux desktop shows tray icons: a StatusNotifierWatcher on
-/// the session bus, or an XEmbed system tray, which the indicator library
-/// falls back to.
 #[cfg(target_os = "linux")]
 async fn tray_host() -> Option<bool> {
     let xembed = tauri::async_runtime::spawn_blocking(xembed_tray)
@@ -274,12 +231,10 @@ fn xembed_tray() -> bool {
         .is_some_and(|reply| reply.owner != x11rb::NONE)
 }
 
-/// Whether Nimble starts at login. Off until the user turns it on.
 pub fn start_at_login<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
-/// Turns Start at login on or off, and returns the setting as it now is.
 pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
@@ -298,16 +253,12 @@ pub fn set_start_at_login<R: Runtime>(app: &AppHandle<R>, enabled: bool) -> Resu
     Ok(now)
 }
 
-/// The setting holding Start at login, in settings.toml or this computer's
-/// override.
 pub const START_AT_LOGIN: &str = "startAtLogin";
 
-/// Reads this installation's opt-in, independently of shared configuration.
 pub fn resume_window_management_at_login(data_folder: &std::path::Path) -> bool {
     cfg!(target_os = "macos") && login_preference::read(data_folder)
 }
 
-/// Saves the local opt-in without changing login items or current ownership.
 pub fn set_resume_window_management_at_login(
     data_folder: &std::path::Path,
     enabled: bool,
@@ -318,8 +269,6 @@ pub fn set_resume_window_management_at_login(
     login_preference::save(data_folder, enabled)
 }
 
-/// Brings the system's login item in line with the settings, at start and
-/// after an outside edit. An unset setting leaves the system as it is.
 pub fn apply_start_at_login<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(target_os = "macos")]
     let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
@@ -349,8 +298,6 @@ fn sync_start_at_login<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-/// Applies macOS login settings on the manager thread and upgrades an existing
-/// login item in place so its next launch carries the marker.
 #[cfg(target_os = "macos")]
 pub(crate) fn prepare_login_item<R: Runtime>(app: &AppHandle<R>) -> Result<bool, String> {
     let _item_lock = LOGIN_ITEM_LOCK.lock().unwrap();
@@ -369,14 +316,11 @@ pub(crate) fn prepare_login_item<R: Runtime>(app: &AppHandle<R>) -> Result<bool,
     Ok(enabled)
 }
 
-/// Reads the marker from the original process arguments. Second launches
-/// never enter manager startup.
 #[cfg(target_os = "macos")]
 pub(crate) fn has_login_item_marker(args: &[String]) -> bool {
     args.iter().skip(1).any(|arg| arg == login_item::ARG)
 }
 
-/// Checks launchd's job PID because an updater restart can forward the marker.
 #[cfg(target_os = "macos")]
 pub(crate) fn is_login_item_process(app: &tauri::AppHandle) -> bool {
     login_item::is_job_process(&app.package_info().name)
@@ -441,8 +385,6 @@ mod tests {
 
     #[test]
     fn start_at_login_is_never_turned_on_at_startup() {
-        // The plugin is registered without enabling it; only the page's
-        // SetStartAtLogin request turns it on.
         let source = include_str!("lib.rs");
         assert!(!source.contains(".enable()"));
     }

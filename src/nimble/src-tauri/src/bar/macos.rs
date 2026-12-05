@@ -1,5 +1,3 @@
-//! One AppKit panel and webview per display. AppKit work stays on the main thread.
-
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ptr::NonNull;
@@ -40,16 +38,11 @@ use super::{Display, Snapshot, Workspaces, ai_usage, device, front_app, settings
 
 const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
-/// Tells a parked bar's page to unmount, so a hidden webview does no work.
 const PARKED: &str = "bar://parked";
-/// Tells the page whose panel opened on hover that the pointer left its window.
 const POINTER_LEFT: &str = "bar://pointer-left";
 static WING_PRESENTATION: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
-/// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
 static KEYABLE: AtomicBool = AtomicBool::new(false);
-/// Lets a panel tell its page it lost the keyboard, which no DOM event reports
-/// when another app takes it from a panel in a background app.
 static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 static RESERVATIONS: RwLock<BTreeMap<String, Reservation>> = RwLock::new(BTreeMap::new());
 
@@ -63,7 +56,6 @@ struct State {
 struct Registry {
     revision: u64,
     workspaces: Workspaces,
-    /// The app in front, from NSWorkspace activation notifications.
     front_app: Option<front_app::FrontApp>,
     panels: BTreeMap<String, PanelState>,
     details: Panels,
@@ -86,8 +78,6 @@ impl PanelState {
         if !self.shown {
             return;
         }
-        // A returning webview may have missed a change to the cup, even if
-        // all its device widgets are off. New webviews read on mount.
         if reused
             || previous.is_some_and(|panel| {
                 !panel.shown
@@ -157,8 +147,6 @@ impl Registry {
             .any(|panel| panel.shown && ai_usage::shows_widget(&panel.display))
     }
 
-    /// The visible bars that show the AI usage ring or have its panel open,
-    /// and whether they need the providers.
     fn ai_usage_targets(&self, changes: ai_usage::Changes) -> Vec<(String, bool)> {
         self.panels
             .iter()
@@ -207,20 +195,15 @@ impl Registry {
 struct Desktop {
     enabled: bool,
     settings: BarSettings,
-    /// Whether AI usage has providers, so displays that never chose show its widget.
     ai_configured: bool,
     asleep: bool,
     closed: BTreeSet<String>,
     panels: BTreeMap<String, Panel>,
-    /// Hidden panels kept for reuse. Tao's windows are never destroyed: tearing
-    /// down a window whose class was swapped aborts in its run-loop observer.
     parked: BTreeMap<String, Panel>,
 }
 
 struct Panel {
     window: WebviewWindow,
-    /// The frame last applied, or `None` once the panel is parked: AppKit may
-    /// move a hidden window, for example when its display disconnects.
     frame: Option<NSRect>,
     closed_frame: Option<NSRect>,
     visible_frame: Option<NSRect>,
@@ -229,55 +212,32 @@ struct Panel {
     appearance: Option<u64>,
     fold: Fold,
     shown: bool,
-    /// Transparent room under the capsule row, where clicks pass through.
     shadow_room: f64,
-    /// The window's class before it became a bar panel, so a window that is
-    /// no longer needed can be turned back and destroyed safely.
     original_class: Option<&'static objc2::runtime::AnyClass>,
 }
 
 thread_local! {
     static DESKTOP: RefCell<Desktop> = RefCell::default();
     static OBSERVER: RefCell<Option<Retained<Observer>>> = const { RefCell::new(None) };
-    /// Each bar panel's label by window address. AppKit callbacks look here
-    /// rather than in `DESKTOP`, which moves a panel out while hiding it, or in
-    /// Tauri, whose window state may be borrowed while AppKit calls back.
     static LABELS: RefCell<Labels> = RefCell::default();
-    /// The global mouse monitor that ends keyboard mode on a click in another app.
     static MONITOR: RefCell<Monitoring<Held>> = RefCell::default();
-    /// Each shown bar's label and its display's full frame, for `edge::aside`.
     static DISPLAYS: RefCell<Vec<(String, Frame)>> = const { RefCell::new(Vec::new()) };
-    /// The bar under the macOS menu bar while the pointer reveals it.
     static ASIDE: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// Whether macOS hides the menu bar, so the bars sit above its window.
     static MENU_BAR_HIDES: Cell<bool> = const { Cell::new(false) };
-    /// The pointer monitors that move a bar under a revealed menu bar.
     static POINTER: RefCell<Option<Pointer>> = const { RefCell::new(None) };
-    /// Each panel's last measured height, so it opens at that size instead
-    /// of opening tall and resizing once its page has drawn.
     static FITTED: RefCell<BTreeMap<PanelId, f64>> = const { RefCell::new(BTreeMap::new()) };
-    /// The bar whose panel opened on hover, and whether the pointer was last
-    /// inside its window. Its page closes the panel when the pointer leaves.
     static HOVER: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
-    /// Whether the bars need the pointer watched without a hover panel.
     static POINTER_WANTED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Above the macOS menu bar's window, which macOS 27 keeps over the top of the
-/// display even while the menu bar is hidden, where it takes the bar's clicks.
 const ABOVE_MENU_BAR: NSWindowLevel = NSStatusWindowLevel + 1;
-/// Under the macOS menu bar, so it shows when visible or revealed.
 const UNDER_MENU_BAR: NSWindowLevel = NSMainMenuWindowLevel - 1;
 
-/// Global monitors see pointer moves bound for other apps and local ones those
-/// bound for Nimble, such as while a bar has the keyboard.
 struct Pointer {
     global: Option<Retained<AnyObject>>,
     local: Option<Retained<AnyObject>>,
 }
 
-/// The one monitor that may exist, and the bar that has the keyboard. Kept
-/// apart from AppKit so its bookkeeping can be tested.
 struct Monitoring<T> {
     active: Option<(String, T)>,
 }
@@ -289,18 +249,14 @@ impl<T> Default for Monitoring<T> {
 }
 
 impl<T> Monitoring<T> {
-    /// Records a new monitor for `label`, returning the one it replaces.
     fn start(&mut self, label: String, token: T) -> Option<T> {
         self.active.replace((label, token)).map(|(_, old)| old)
     }
 
-    /// Takes the monitor and its bar, leaving none.
     fn stop(&mut self) -> Option<(String, T)> {
         self.active.take()
     }
 
-    /// Takes the monitor only when `label` is the bar that has the keyboard,
-    /// so hiding one bar never ends another's.
     fn stop_for(&mut self, label: &str) -> Option<(String, T)> {
         if self
             .active
@@ -314,25 +270,18 @@ impl<T> Monitoring<T> {
     }
 }
 
-/// What watches for the user leaving the bar: a global mouse monitor and an
-/// observer of another app coming to the front, such as with Cmd-Tab.
 struct Held {
     mouse: Option<Retained<AnyObject>>,
     activation: Retained<ProtocolObject<dyn NSObjectProtocol>>,
 }
 
-/// Whether a bar has the keyboard, so the manager can skip the release.
 static HOLDING: AtomicBool = AtomicBool::new(false);
-/// Distinguishes successive keyboard sessions when a callback is queued.
 static MONITOR_SESSION: AtomicU64 = AtomicU64::new(0);
 
-/// Removes the global monitor, if there is one. Skips quietly when called
-/// while the monitor is being changed, which only an AppKit callback can cause.
 fn stop_monitor() -> Option<String> {
     remove(MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop()))
 }
 
-/// Removes the monitor only when `label` is the bar that owns it.
 fn stop_monitor_for(label: &str) -> Option<String> {
     remove(MONITOR.with(|monitor| monitor.try_borrow_mut().ok()?.stop_for(label)))
 }
@@ -340,9 +289,6 @@ fn stop_monitor_for(label: &str) -> Option<String> {
 fn remove(taken: Option<(String, Held)>) -> Option<String> {
     let (label, held) = taken?;
     HOLDING.store(false, Ordering::Relaxed);
-    // SAFETY: The tokens came from `addGlobalMonitorForEventsMatchingMask:handler:`
-    // and `addObserverForName:object:queue:usingBlock:` and are removed once,
-    // because `stop` handed them over.
     unsafe {
         if let Some(mouse) = held.mouse {
             NSEvent::removeMonitor(&mouse);
@@ -354,7 +300,6 @@ fn remove(taken: Option<(String, Held)>) -> Option<String> {
     Some(label)
 }
 
-/// Leaves AppKit's callback, then gives the keyboard back from the main thread.
 fn defer_click_away(session: u64) {
     if let Some(app) = APP.get().cloned() {
         tauri::async_runtime::spawn(async move {
@@ -364,8 +309,6 @@ fn defer_click_away(session: u64) {
     }
 }
 
-/// Gives the keyboard back before a window or Workspace command runs. Does
-/// nothing unless a bar has the keyboard.
 pub(crate) fn release_keyboard() {
     let session = MONITOR_SESSION.load(Ordering::Relaxed);
     if HOLDING.load(Ordering::Relaxed)
@@ -376,21 +319,15 @@ pub(crate) fn release_keyboard() {
     }
 }
 
-/// Watches for a click in another app while `label` has the keyboard. Global
-/// monitors only see events bound for other apps, so any hit means the user
-/// clicked away.
 fn start_monitor(label: &str) {
     stop_monitor();
     let session = MONITOR_SESSION.fetch_add(1, Ordering::Relaxed) + 1;
     let handler = RcBlock::new(move |_event: NonNull<NSEvent>| defer_click_away(session));
     let activated =
         RcBlock::new(move |_notification: NonNull<NSNotification>| defer_click_away(session));
-    // AppKit copies the block, so it lives until the monitor is removed.
     let mask =
         NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
     let mouse = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &handler);
-    // SAFETY: The name is AppKit's constant and the block is only called on the
-    // posting thread, where it just queues work.
     let activation = unsafe {
         NSWorkspace::sharedWorkspace()
             .notificationCenter()
@@ -405,7 +342,6 @@ fn start_monitor(label: &str) {
     MONITOR.with_borrow_mut(|monitor| monitor.start(label.to_owned(), Held { mouse, activation }));
 }
 
-/// The user clicked in another app: give the keyboard back as Escape does.
 fn click_away(app: &AppHandle, session: u64) {
     if MONITOR_SESSION.load(Ordering::Relaxed) == session
         && let Some(label) = stop_monitor()
@@ -414,8 +350,6 @@ fn click_away(app: &AppHandle, session: u64) {
     }
 }
 
-/// Bar labels by native window address. Bar windows are never destroyed while
-/// Nimble runs, so an address stays with its label until `forget`.
 #[derive(Default)]
 struct Labels(BTreeMap<usize, String>);
 
@@ -435,7 +369,6 @@ impl Labels {
 }
 
 define_class!(
-    /// A clickable bar that can leave the current app and its keyboard focus alone.
     #[unsafe(super(NSPanel, NSWindow, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "NimbleWorkspaceBarPanel"]
@@ -449,7 +382,6 @@ define_class!(
 
         #[unsafe(method(resignKeyWindow))]
         fn resign_key_window(&self) {
-            // SAFETY: Calls NSPanel's own implementation with no arguments.
             let _: () = unsafe { objc2::msg_send![super(self), resignKeyWindow] };
             KEYABLE.store(false, Ordering::Relaxed);
             announce_resigned(self);
@@ -467,8 +399,6 @@ define_class!(
     }
 );
 
-/// Tells the page of the bar whose panel resigned key to leave keyboard mode.
-/// Runs inside AppKit, so it touches neither `DESKTOP` nor Tauri's windows.
 fn announce_resigned(panel: &BarPanel) {
     let address = std::ptr::from_ref(panel).addr();
     let label = LABELS.with(|labels| Some(labels.try_borrow().ok()?.get(address)?.to_owned()));
@@ -476,7 +406,6 @@ fn announce_resigned(panel: &BarPanel) {
         if stop_monitor_for(&label).is_some()
             && let Some(app) = APP.get().cloned()
         {
-            // Defer frame changes until AppKit has finished resigning this panel.
             tauri::async_runtime::spawn(async move {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
@@ -497,10 +426,6 @@ fn announce_resigned(panel: &BarPanel) {
     }
 }
 
-/// Tells a bar's page it no longer has the keyboard, so its outline goes. The
-/// event leaves from another thread: Tauri then queues it on the event loop
-/// instead of handling it inside an AppKit callback that may run while Tauri
-/// is already handling a window.
 fn send_resigned(label: String) {
     let Some(app) = APP.get().cloned() else {
         return;
@@ -511,7 +436,6 @@ fn send_resigned(label: String) {
 }
 
 define_class!(
-    /// Receives screen layout, native Space and sleep notifications.
     #[unsafe(super(NSObject))]
     #[thread_kind = AnyThread]
     #[ivars = AppHandle]
@@ -530,7 +454,6 @@ define_class!(
         #[unsafe(method(barDisplayChanged:))]
         fn display_changed(&self, notification: &NSNotification) {
             let name = notification.name();
-            // SAFETY: The names are AppKit's immutable notification constants.
             let asleep = unsafe {
                 if name.isEqualToString(NSWorkspaceScreensDidSleepNotification) {
                     Some(true)
@@ -576,13 +499,9 @@ pub(super) fn start(app: &AppHandle) {
 
 fn observe(app: &AppHandle) {
     let observer = Observer::alloc().set_ivars(app.clone());
-    // SAFETY: Initialises the allocated NSObject subclass and keeps the
-    // observer alive until the main thread exits.
     let observer: Retained<Observer> = unsafe { objc2::msg_send![super(observer), init] };
     let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
     let app = NSNotificationCenter::defaultCenter();
-    // SAFETY: Both centres call the selector with an NSNotification. The
-    // receiver stays alive and the notification names are static.
     unsafe {
         for name in [
             NSWorkspaceActiveSpaceDidChangeNotification,
@@ -608,8 +527,6 @@ fn observe(app: &AppHandle) {
             Some(NSWorkspaceDidActivateApplicationNotification),
             None,
         );
-        // The app kept in the bar while Nimble is in front can quit with no
-        // activation to follow.
         workspace.addObserver_selector_name_object(
             &observer,
             sel!(barFrontAppChanged:),
@@ -620,8 +537,6 @@ fn observe(app: &AppHandle) {
     OBSERVER.with_borrow_mut(|slot| *slot = Some(observer));
 }
 
-/// Reads the app in front and tells every shown bar when it changed. Icons are
-/// read once per app, so this stays cheap.
 fn update_front_app(app: &AppHandle) {
     let current = front_app::current_front_app();
     let state = app.state::<State>();
@@ -687,12 +602,10 @@ fn label(id: &str) -> String {
     format!("bar-{id}")
 }
 
-/// The label of the notch tab that holds a rail's Workspaces.
 fn tab_label(id: &str) -> String {
     format!("bar-{id}-tab")
 }
 
-/// The window label for a bar or a rail's notch tab.
 fn label_for(display: &Display) -> String {
     if display.layout == Layout::NotchTab.name() {
         tab_label(&display.id)
@@ -782,8 +695,6 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
             })
         })
         .collect();
-    // A rail keeps its Workspaces at the notch, in a small window of their own,
-    // unless that display's Workspaces widget is off.
     let tabs: Vec<Screen> = all
         .iter()
         .filter(|screen| {
@@ -820,7 +731,6 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> V
     all
 }
 
-/// Each connected display's id, name and whether it has a camera notch.
 pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sent = app.run_on_main_thread(move || {
@@ -847,7 +757,6 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
         .unwrap_or_default()
 }
 
-/// Lays the bars out again with the current settings, from any thread.
 pub(super) fn redraw(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -858,8 +767,6 @@ pub(super) fn redraw(app: &AppHandle) {
 }
 
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
-    // Move the map out before calling AppKit or Tauri. Both can deliver
-    // window events synchronously while a panel is shown or destroyed.
     let (enabled, saved, ai_configured, asleep, closed, mut previous, mut parked) = DESKTOP
         .with_borrow_mut(|desktop| {
             (
@@ -961,7 +868,6 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             } else {
                 hide(app, &mut panel, !asleep);
             }
-            // One entry per display: its notch tab steps aside with its bar.
             if shown && display_label_is_bar(&label) {
                 displays.push((label.clone(), to_frame(full)));
             }
@@ -987,13 +893,8 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             emit_snapshot(app, &label);
         }
         remove_panel_state(app, &label);
-        // A disconnected display has nowhere to draw the fold.
         hide(app, &mut panel, !enabled);
-        // Tao never destroys the window, so its page stops rendering until
-        // the next state it receives brings it back.
         let _ = app.emit_to(&label, PARKED, ());
-        // A rail's notch tab exists only while the rail shows it. Once it is
-        // not wanted its window is destroyed, so its webview process exits.
         if label.ends_with("-tab") && destroy_panel(&panel) {
             LABELS.with_borrow_mut(|labels| labels.forget(&label));
             continue;
@@ -1034,12 +935,10 @@ fn to_frame(rect: NSRect) -> Frame {
     }
 }
 
-/// Watches the pointer while the bars need it or a panel opened on hover.
 fn refresh_pointer_watch() {
     watch_pointer(POINTER_WANTED.get() || HOVER.with_borrow(Option::is_some));
 }
 
-/// Starts or stops the pointer monitors that let a revealed menu bar show.
 fn watch_pointer(watch: bool) {
     let watching = POINTER.with_borrow(Option::is_some);
     if watch == watching {
@@ -1048,8 +947,6 @@ fn watch_pointer(watch: bool) {
     if !watch {
         if let Some(pointer) = POINTER.take() {
             for monitor in [pointer.global, pointer.local].into_iter().flatten() {
-                // SAFETY: The token came from `addGlobalMonitorForEventsMatchingMask:handler:`
-                // or its local counterpart, and is removed only once.
                 unsafe { NSEvent::removeMonitor(&monitor) };
             }
         }
@@ -1060,20 +957,16 @@ fn watch_pointer(watch: bool) {
         | NSEventMask::LeftMouseDragged
         | NSEventMask::RightMouseDragged
         | NSEventMask::OtherMouseDragged;
-    // AppKit copies the blocks and calls them on the main thread.
     let global = RcBlock::new(|_event: NonNull<NSEvent>| pointer_moved());
     let local = RcBlock::new(|event: NonNull<NSEvent>| {
         pointer_moved();
         event.as_ptr()
     });
     let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &global);
-    // SAFETY: The block returns the event it was given, which is valid.
     let local = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &local) };
     POINTER.replace(Some(Pointer { global, local }));
 }
 
-/// Moves the bar on the pointer's display under the menu bar while the
-/// pointer reveals it, and back above once it leaves.
 fn pointer_moved() {
     let location = NSEvent::mouseLocation();
     pass_clicks_through_shadow_room((location.x, location.y));
@@ -1096,8 +989,6 @@ fn pointer_moved() {
     }) else {
         return;
     };
-    // A bar comes back above only once macOS has hidden its menu bar, so the
-    // two never show at once while the menu bar slides away.
     if let Some(current) = ASIDE.with_borrow(Clone::clone)
         && next.as_deref() != Some(current.as_str())
         && menu_bar_still_showing(&current)
@@ -1109,7 +1000,6 @@ fn pointer_moved() {
     set_levels();
 }
 
-/// Whether macOS still shows the menu bar on the display of the bar `label`.
 fn menu_bar_still_showing(label: &str) -> bool {
     use core_foundation::base::{CFType, TCFType};
     use core_foundation::dictionary::CFDictionary;
@@ -1133,7 +1023,6 @@ fn menu_bar_still_showing(label: &str) -> bool {
     let Some(list) = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) else {
         return false;
     };
-    // SAFETY: The window-list keys are constant CF strings.
     let (owner_key, layer_key, bounds_key) = unsafe {
         (
             CFString::wrap_under_get_rule(kCGWindowOwnerName),
@@ -1152,10 +1041,8 @@ fn menu_bar_still_showing(label: &str) -> bool {
         if item.is_null() {
             continue;
         }
-        // SAFETY: Each item of the window list is a live CFDictionary.
         let info: CFDictionary<CFString, CFType> =
             unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
-        // The menu bar is the Window Server's window at the main menu level.
         let owner = info
             .find(&owner_key)
             .and_then(|value| value.downcast::<CFString>())
@@ -1173,7 +1060,6 @@ fn menu_bar_still_showing(label: &str) -> bool {
         else {
             continue;
         };
-        // SAFETY: The bounds dictionary maps CF strings to CF numbers.
         let bounds: CFDictionary<CFString, CFType> =
             unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
         if let (Some(x), Some(y), Some(width), Some(height)) = (
@@ -1193,8 +1079,6 @@ fn menu_bar_still_showing(label: &str) -> bool {
     edge::menu_bar_showing(&menu_bars, display, CGDisplay::main().bounds().size.height)
 }
 
-/// Looks at the pointer and the menu bar again shortly, while a bar waits for
-/// the menu bar to hide. One check is queued at a time.
 fn recheck_aside() {
     static QUEUED: AtomicBool = AtomicBool::new(false);
     if QUEUED.swap(true, Ordering::Relaxed) {
@@ -1213,8 +1097,6 @@ fn recheck_aside() {
     });
 }
 
-/// Tells the page of a panel opened on hover once the pointer leaves its
-/// window. WebKit can miss that in a window that is not key.
 fn watch_hover_panel(pointer: (f64, f64)) {
     let Some((label, was_inside)) = HOVER.with(|hover| hover.try_borrow().ok()?.clone()) else {
         return;
@@ -1242,9 +1124,6 @@ fn watch_hover_panel(pointer: (f64, f64)) {
     }
 }
 
-/// Lets clicks in the transparent shadow room under a capsule row reach the
-/// windows beneath. The room is only passthrough while the bar is closed at
-/// its resting frame; an open panel owns the whole window.
 fn pass_clicks_through_shadow_room(pointer: (f64, f64)) {
     DESKTOP.with(|desktop| {
         let Ok(desktop) = desktop.try_borrow() else {
@@ -1267,8 +1146,6 @@ fn pass_clicks_through_shadow_room(pointer: (f64, f64)) {
     });
 }
 
-/// Puts each bar above the menu bar's window, or under it while macOS shows
-/// the menu bar or reveals it on that display.
 fn set_levels() {
     let aside = ASIDE.with_borrow(Clone::clone);
     let above = MENU_BAR_HIDES.get();
@@ -1291,10 +1168,6 @@ fn set_levels() {
     });
 }
 
-/// Destroys a hidden bar window so its webview process exits. Tao aborts when
-/// it tears down a window of a swapped class, so the window is turned back
-/// into its own class first. Answers whether it was destroyed; a window that
-/// cannot be turned back stays parked instead.
 fn destroy_panel(panel: &Panel) -> bool {
     let (Some(window), Some(original)) = (native(&panel.window), panel.original_class) else {
         return false;
@@ -1303,8 +1176,6 @@ fn destroy_panel(panel: &Panel) -> bool {
     window.setIgnoresMouseEvents(false);
     window.setStyleMask(window.styleMask() & !NSWindowStyleMask::NonactivatingPanel);
     let object: &AnyObject = window.as_ref();
-    // SAFETY: The window is hidden on the main thread, and `original` is the
-    // class it had before `convert` swapped it for the fieldless bar panel.
     unsafe { objc2::ffi::object_setClass(std::ptr::from_ref(object).cast_mut(), original) };
     let _ = panel.window.destroy();
     true
@@ -1348,13 +1219,10 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
         });
     }
     remove_panel_state(app, label);
-    // The class was not swapped, so this window is safe to destroy.
     let _ = window.destroy();
     None
 }
 
-/// Takes a panel off screen without tearing its window down. The cached frame
-/// is dropped so a reused panel always gets its frame applied before showing.
 fn hide(app: &AppHandle, panel: &mut Panel, animate: bool) {
     if !panel.shown || animate && panel.fold.pending() {
         return;
@@ -1371,8 +1239,6 @@ fn hide(app: &AppHandle, panel: &mut Panel, animate: bool) {
         window.setIgnoresMouseEvents(true);
         let timeout = panel.fold.start(id);
         let app = app.clone();
-        // One bounded fallback per disappearance, never a timer at rest. A
-        // WebKit process that is suspended or gone cannot keep the bar showing.
         std::thread::spawn(move || {
             std::thread::sleep(timeout);
             let _ = app.run_on_main_thread(move || finish_fold(&label, id));
@@ -1405,7 +1271,6 @@ fn order_out(panel: &mut Panel) {
     panel.frame = None;
 }
 
-/// Only the current bar and presentation can resize or hide its panel.
 pub(super) fn wing_update(
     app: &AppHandle,
     label: &str,
@@ -1442,8 +1307,6 @@ fn measure_wing(app: &AppHandle, label: &str, id: u64, width: f64) {
         let frame = to_rect(layout::fit_wing(limit, width));
         panel.wing_width = Some(frame.size.width);
         panel.closed_frame = Some(frame);
-        // A panel grows the native window independently of the wing. Any new
-        // measured width becomes the closed frame without shrinking the panel.
         if !detail_open {
             update_panel(panel, frame);
         }
@@ -1466,8 +1329,6 @@ fn measure_wing(app: &AppHandle, label: &str, id: u64, width: f64) {
 
 fn native(window: &WebviewWindow) -> Option<&NSWindow> {
     let ptr = window.ns_window().ok()?;
-    // SAFETY: Tauri returns this webview's live NSWindow. Only called on the
-    // main thread, with the borrow limited to the Tauri handle.
     unsafe { ptr.cast::<NSWindow>().as_ref() }
 }
 
@@ -1476,8 +1337,6 @@ fn convert(window: &NSWindow) -> bool {
     if !crate::leader::panel::swappable(object.class(), BarPanel::class(), NSWindow::class()) {
         return false;
     }
-    // SAFETY: The subclass adds no instance fields and the caller is on the
-    // main thread. As in the leader panel, the existing Tao fields stay put.
     unsafe {
         objc2::ffi::object_setClass(std::ptr::from_ref(object).cast_mut(), BarPanel::class())
     };
@@ -1503,7 +1362,6 @@ fn update_panel(panel: &mut Panel, frame: NSRect) {
     if frame_stale(panel.frame, window.frame(), frame) {
         window.setFrame_display(frame, true);
         panel.frame = Some(frame);
-        // A new frame takes clicks again until the pointer says otherwise.
         if panel.shadow_room > 0.0 && window.ignoresMouseEvents() {
             window.setIgnoresMouseEvents(false);
         }
@@ -1514,13 +1372,10 @@ fn update_panel(panel: &mut Panel, frame: NSRect) {
     }
 }
 
-/// Whether a panel needs `target` applied: nothing applied since it was
-/// created or parked, a different target, or AppKit moved the window.
 fn frame_stale(applied: Option<NSRect>, actual: NSRect, target: NSRect) -> bool {
     applied != Some(target) || actual != target
 }
 
-/// Runs on the main thread and waits for the answer.
 fn on_main<T: Send + 'static>(
     app: &AppHandle,
     work: impl FnOnce(MainThreadMarker) -> T + Send + 'static,
@@ -1540,8 +1395,6 @@ fn on_main<T: Send + 'static>(
         .map_err(|_| "The Workspace bar did not answer.".to_owned())
 }
 
-/// Makes the bar on the display with the focused window the key window and
-/// tells its page to take the keyboard. Nimble stays in the background.
 pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
     let handle = app.clone();
     let target = on_main(app, move |mtm| {
@@ -1574,23 +1427,17 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// Makes `target` the key window and watches for the user leaving it.
 fn take_keyboard(target: String) -> Option<String> {
     DESKTOP.with_borrow(|desktop| {
         let window = native(&desktop.panels.get(&target)?.window)?;
         KEYABLE.store(true, Ordering::Relaxed);
         window.makeKeyWindow();
-        // The bar keeps key status without accepting incidental focus.
         KEYABLE.store(false, Ordering::Relaxed);
-        // Replaces the monitor of any bar that had the keyboard before.
         start_monitor(&target);
         Some(target)
     })
 }
 
-/// Moves the keyboard from a rail's notch tab to its rail, or back, when the
-/// keyboard steps past the last or first stop of `from`. Answers whether it
-/// moved; the page wraps around its own stops when it did not.
 pub(super) fn pass_keyboard(app: &AppHandle, from: &str, forward: bool) -> Result<bool, String> {
     let Some(to) = keyboard_sibling(from) else {
         return Ok(false);
@@ -1622,13 +1469,10 @@ pub(super) fn pass_keyboard(app: &AppHandle, from: &str, forward: bool) -> Resul
     Ok(true)
 }
 
-/// Where focus lands in the window the keyboard passed to.
 fn pass_start(forward: bool) -> &'static str {
     if forward { "first" } else { "last" }
 }
 
-/// The other window of a rail display: the rail for its notch tab, and the
-/// notch tab for a bar. Only a rail's bar has a notch tab.
 fn keyboard_sibling(label: &str) -> Option<String> {
     if let Some(bar) = label.strip_suffix("-tab") {
         return bar.starts_with("bar-").then(|| bar.to_owned());
@@ -1636,27 +1480,20 @@ fn keyboard_sibling(label: &str) -> Option<String> {
     label.starts_with("bar-").then(|| format!("{label}-tab"))
 }
 
-/// Whether a label is a display's bar rather than a rail's notch tab.
 fn display_label_is_bar(label: &str) -> bool {
     !label.ends_with("-tab")
 }
 
-/// Whether a bar window steps under the menu bar while `aside`, the bar on
-/// the pointer's display, does: that bar and its rail's notch tab.
 fn steps_aside(label: &str, aside: Option<&str>) -> bool {
     aside.is_some_and(|aside| label == aside || label.strip_suffix("-tab") == Some(aside))
 }
 
-/// The bar that takes the keyboard on a display: a rail's notch tab, which
-/// holds its Workspaces, or else the display's bar. Tab moves on from the
-/// notch tab to the rail's readings through `pass_keyboard`.
 fn keyboard_label(id: &str, interactive: impl Fn(&str) -> bool) -> Option<String> {
     [tab_label(id), label(id)]
         .into_iter()
         .find(|label| interactive(label))
 }
 
-/// Takes the keyboard back from the bar so the app in front has it again.
 pub(super) fn release(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     let handle = app.clone();
@@ -1666,14 +1503,12 @@ pub(super) fn release(app: &AppHandle, label: &str) {
     });
 }
 
-/// Drops key from a bar and tells its page, so the app in front has the keyboard.
 fn give_back(app: &AppHandle, label: &str) {
     KEYABLE.store(false, Ordering::Relaxed);
     let window = app.get_webview_window(label);
     if let Some(native) = window.as_ref().and_then(native)
         && native.isKeyWindow()
     {
-        // Closing and reopening the panel hands key status to the app in front.
         native.orderOut(None);
         native.orderFrontRegardless();
     }
@@ -1685,8 +1520,6 @@ pub(super) fn is_detail_open(app: &AppHandle, id: PanelId) -> bool {
         .is_some_and(|state| state.registry.lock().unwrap().details.is_open(id))
 }
 
-/// Labels and session IDs for the open detail, so the manager can skip its
-/// sampling altogether when there is no consumer.
 pub(crate) fn open_sessions(app: &AppHandle, id: PanelId) -> Vec<(String, u64)> {
     let Some(state) = app.try_state::<State>() else {
         return Vec::new();
@@ -1751,7 +1584,6 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId, hover: bool) -> Result
             let (frame, detail) =
                 detail_frame(closed, visible, layout, id, session, row_count, fitted);
             let window = native(&panel.window)?;
-            // A panel opened by hovering leaves the keyboard where it is.
             if !hover {
                 KEYABLE.store(true, Ordering::Relaxed);
                 window.makeKeyWindow();
@@ -1764,7 +1596,6 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId, hover: bool) -> Result
             Some(detail)
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
-    // The pointer is over the reading that opened it.
     HOVER.replace(hover.then(|| (label.to_owned(), true)));
     refresh_pointer_watch();
 
@@ -1784,8 +1615,6 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId, hover: bool) -> Result
     Ok(())
 }
 
-/// Sizes the open detail's window to the content the page measured, within
-/// the display. Nothing happens when no detail is open or the size is the same.
 pub(super) fn fit_detail(
     app: &AppHandle,
     label: &str,
@@ -1807,7 +1636,6 @@ fn fit_open_detail(app: &AppHandle, label: &str, session: u64, height: f64) -> R
     let (layout, open, rows) = {
         let registry = state.registry.lock().unwrap();
         let Some(open) = registry.details.get_session(label, session).cloned() else {
-            // No detail is open, or a newer one replaced the sender.
             return Ok(());
         };
         let Some(panel) = registry.panels.get(label) else {
@@ -1861,31 +1689,19 @@ fn commit_detail(
 ) {
     let catch_up_device = detail.id.is_device();
     registry.lock().unwrap().details.open(label, detail);
-    // Delivery happens after releasing the registry lock.
     if catch_up_device {
         send_device(label);
     }
 }
 
-/// The clear space between a bar's edge and its floating panel, in points.
-/// Matches `--panel-gap` in `src/bar/panels/panels.css`.
 const PANEL_GAP: f64 = 6.0;
 
-/// Room kept inside the native window beyond a panel's outer edges, so the
-/// panel's `--lift` shadow (up to 6pt down and 16pt of blur) is not clipped
-/// where the window ends on screen. Panel sizes and positions exclude it.
 const SHADOW_MARGIN: f64 = 24.0;
 
-/// How far from a display's side edge a panel stays, so it never sits flush
-/// against the screen. A wing or notch tab keeps `SHADOW_MARGIN` instead.
 const PANEL_EDGE: f64 = 10.0;
 
-/// The height a detail panel's window starts with, before the page reports
-/// the content's own. The display clamps it.
 const INITIAL_PANEL_HEIGHT: f64 = 640.0;
 
-/// Extends the native bar along its inner edge and supplies the usable
-/// extent of the detail to its page. The bar keeps its original reservation.
 fn detail_frame(
     closed: NSRect,
     visible: NSRect,
@@ -1895,8 +1711,6 @@ fn detail_frame(
     rows: usize,
     fit: Option<f64>,
 ) -> (NSRect, OpenPanel) {
-    // Capsule bars keep transparent shadow room under their row; the panel
-    // hangs from the row itself.
     let room = if layout == Layout::Capsules {
         layout::SHADOW_BELOW.min(closed.size.height)
     } else {
@@ -1906,11 +1720,6 @@ fn detail_frame(
         NSPoint::new(closed.origin.x, closed.origin.y + room),
         NSSize::new(closed.size.width, closed.size.height - room),
     );
-    // Match the overview's web layout: panel title and padding, then space
-    // for each display heading, cards (including wrapped badges), row gap
-    // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
-    // the panel instead of extending the native window further. The native
-    // window also covers the clear gap between the bar and the floating panel.
     const OVERVIEW_CHROME: f64 = 64.0;
     const OVERVIEW_ROW: f64 = 208.0;
     const MAX_DISPLAY_ROWS: usize = 2;
@@ -1923,8 +1732,6 @@ fn detail_frame(
             720.0,
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
         ),
-        // Widths are the studio's. The page reports each panel's own height
-        // once it has drawn, so these start tall and shrink to fit.
         PanelId::Cpu => (380.0, INITIAL_PANEL_HEIGHT),
         PanelId::Memory => (380.0, INITIAL_PANEL_HEIGHT),
         PanelId::AiUsage => (400.0, INITIAL_PANEL_HEIGHT),
@@ -1959,16 +1766,12 @@ fn detail_frame(
     } else {
         let height =
             desired_height.min((origin.y - visible.origin.y - PANEL_GAP - SHADOW_MARGIN).max(0.0));
-        // Capsules and the full bar span the display, so only a Centre wing
-        // or a notch tab window can end beside the panel and needs room for
-        // its shadow. Both grow around their centre.
         let centred = matches!(layout, Layout::CentreWing | Layout::NotchTab);
         let side = if centred { SHADOW_MARGIN } else { PANEL_EDGE };
         let width = if centred {
             let centre = origin.x + closed.size.width / 2.0;
             let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
             let width = max_width.min((room - 2.0 * side).max(0.0));
-            // Enlarge both sides equally so the wing stays on the camera.
             frame.size.width = closed.size.width.max(width + 2.0 * side);
             frame.origin.x = centre - frame.size.width / 2.0;
             width
@@ -2108,8 +1911,6 @@ pub(super) fn on_close(app: &AppHandle, label: &str) {
     }
 }
 
-/// Closes one display's bar until the setting is switched off and on. The
-/// window is hidden and kept, never destroyed.
 pub(super) fn close(app: &AppHandle, label: &str) {
     if !label.starts_with("bar-") {
         return;
@@ -2129,10 +1930,7 @@ pub(super) fn close(app: &AppHandle, label: &str) {
     update_reservations(app);
 }
 
-/// A hidden bar keeps its space so windows stay put through full screen and
-/// sleep; only a bar that is closed or disabled, and so absent, releases it.
 fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Reservation>, bool) {
-    // A rail and its notch tab share a display, so their edges combine.
     let mut reserved: BTreeMap<String, Reservation> = BTreeMap::new();
     for panel in panels.values() {
         let entry = reserved.entry(panel.display.id.clone()).or_default();
@@ -2141,7 +1939,6 @@ fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Rese
     (reserved, panels.values().any(|panel| panel.shown))
 }
 
-/// Two bars' edges on one display: the lower top edge and each side's rail.
 fn combine(first: Reservation, second: Reservation) -> Reservation {
     Reservation {
         top: first.top.max(second.top),
@@ -2164,8 +1961,6 @@ fn update_reservations(app: &AppHandle) {
         let mut current = RESERVATIONS.write().unwrap();
         if *current != reservations {
             *current = reservations;
-            // Tiling notices the area change when it next lays out the tree.
-            // Wake it now so closing the bar gives the row back immediately.
             crate::manager::window_settled();
         }
     }
@@ -2176,17 +1971,14 @@ fn update_reservations(app: &AppHandle) {
     }
 }
 
-/// The edges the visible bar claims in top-left desktop coordinates.
 pub(super) fn reservation(id: &str) -> Option<Reservation> {
     RESERVATIONS.read().unwrap().get(id).copied()
 }
 
-/// Whether there is a visible panel to receive Workspace updates.
 pub(crate) fn has_visible_panels() -> bool {
     VISIBLE.load(Ordering::Relaxed)
 }
 
-/// Whether this bar has the panel `id` open.
 pub(super) fn has_detail(app: &AppHandle, label: &str, id: PanelId) -> bool {
     app.state::<State>()
         .registry
@@ -2195,7 +1987,6 @@ pub(super) fn has_detail(app: &AppHandle, label: &str, id: PanelId) -> bool {
         .shows_detail(label, id)
 }
 
-/// The visible bars that show a change to AI usage, and whether they need providers.
 pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> Vec<(String, bool)> {
     app.state::<State>()
         .registry
@@ -2204,7 +1995,6 @@ pub(super) fn ai_usage_targets(app: &AppHandle, changes: ai_usage::Changes) -> V
         .ai_usage_targets(changes)
 }
 
-/// The visible bar webviews with a widget or detail that shows these changes.
 pub(super) fn device_reading_targets(app: &AppHandle, changes: &device::Changes) -> Vec<String> {
     app.state::<State>()
         .registry
@@ -2213,7 +2003,6 @@ pub(super) fn device_reading_targets(app: &AppHandle, changes: &device::Changes)
         .device_reading_targets(changes)
 }
 
-/// Whether this bar has a System panel open.
 pub(super) fn has_system_detail(app: &AppHandle, label: &str) -> bool {
     app.state::<State>()
         .registry
@@ -2222,7 +2011,6 @@ pub(super) fn has_system_detail(app: &AppHandle, label: &str) -> bool {
         .shows_system_detail(label)
 }
 
-/// The visible bars that show at least one change, and whether they need detail.
 pub(super) fn system_reading_targets(
     app: &AppHandle,
     changes: system::Changes,
@@ -2234,7 +2022,6 @@ pub(super) fn system_reading_targets(
         .system_reading_targets(changes)
 }
 
-/// Sends the latest changed Workspace state to panels that are still visible.
 pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -2265,8 +2052,6 @@ pub(crate) fn publish(app: &AppHandle, workspaces: Workspaces) {
     });
 }
 
-/// Sends layout detail only to the sessions that requested it. A close and
-/// reopen while the manager samples invalidates the old session's payload.
 pub(crate) fn publish_overview(app: &AppHandle, sessions: Vec<(String, u64)>, overview: Overview) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -2371,8 +2156,6 @@ mod tests {
             detail: false,
         };
 
-        // A full-screen display keeps its hidden entry. A disconnected
-        // display removes the entry and parks the webview for reuse.
         for reused in [false, true] {
             let mut registry = Registry::default();
             let mut received = BTreeMap::from([(a.clone(), 20), (b.clone(), 20)]);
@@ -2606,8 +2389,6 @@ mod tests {
             summary: true,
             detail: false,
         };
-        // The ring is off by default, so a bar without it hears nothing about
-        // the summary, but one with its panel open does.
         assert_eq!(
             registry.ai_usage_targets(summary),
             [(open.clone(), true), (ring.clone(), false)]
@@ -2666,14 +2447,10 @@ mod tests {
         narrowed.display.narrow = true;
 
         let cases = [
-            // Unchanged, or changed only in geometry.
             (Some(&shown), &shown, false, false),
             (Some(&shown), &shown, false, true),
-            // Layout and reservation change, but CPU and memory stay shown.
             (Some(&shown), &moved, false, false),
-            // Already showed both readings; it now shows only CPU.
             (Some(&shown), &narrowed, false, false),
-            // A new, unreused webview fetches its reading when it mounts.
             (None, &shown, false, false),
         ];
         for (previous, next, reused, geometry_changed) in cases {
@@ -2701,18 +2478,14 @@ mod tests {
         let (frame, panel) =
             detail_frame(top, visible, Layout::Full, PanelId::Overview, 1, 2, None);
         assert_eq!(frame.origin.y + frame.size.height, 982.0);
-        // The window reaches past the panel's bottom by the shadow's reach.
         assert_eq!(
             frame.size.height,
             top.size.height + PANEL_GAP + panel.height + SHADOW_MARGIN
         );
         assert_eq!(frame.size.width, top.size.width);
         assert_eq!(panel.inset, 80.0);
-        // A bar that spans the display keeps its panel off the right edge too.
         assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
 
-        // A capsule bar's window keeps shadow room under its row; the panel
-        // hangs from the row and keeps clear of the display's side edges.
         let capsules = NSRect::new(
             NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
             NSSize::new(1512.0, 32.0 + layout::SHADOW_BELOW),
@@ -2736,7 +2509,6 @@ mod tests {
         assert_eq!(panel.inset, PANEL_EDGE);
         assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
 
-        // The page's measured height replaces the starting one, within the display.
         let (_, fitted) = detail_frame(
             capsules,
             flush,
@@ -2786,7 +2558,6 @@ mod tests {
         );
         assert_eq!(panel.width, 720.0);
         assert_eq!(panel.inset, 32.0);
-        // A panel pinned to the rail's bottom still leaves room for its shadow.
         assert_eq!(
             panel.last_start + panel.height + SHADOW_MARGIN,
             left.size.height
@@ -2821,7 +2592,6 @@ mod tests {
             2,
             None,
         );
-        // The overview gets its full 720 points, not the tab's 540.
         assert_eq!(panel.width, 720.0);
         assert_eq!(frame.size.width, 720.0 + 2.0 * SHADOW_MARGIN);
         assert_eq!(frame.origin.x + frame.size.width / 2.0, 756.0);
@@ -2845,7 +2615,6 @@ mod tests {
         assert_eq!(frame.size, NSSize::new(640.0, 462.0));
         assert_eq!(panel.width, 640.0 - 2.0 * SHADOW_MARGIN);
         assert_eq!(panel.height, 430.0 - PANEL_GAP - SHADOW_MARGIN);
-        // The panel stays clear of both window sides by the shadow's reach.
         assert_eq!(
             (panel.inset, panel.last_start),
             (SHADOW_MARGIN, SHADOW_MARGIN)
@@ -2874,7 +2643,6 @@ mod tests {
                         NSSize::new(48.0, 982.0 - visible.origin.y),
                     )
                 } else if layout == Layout::Capsules {
-                    // The window keeps shadow room under the row.
                     NSRect::new(
                         NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
                         NSSize::new(1512.0, layout::BAR_HEIGHT + layout::SHADOW_BELOW),
@@ -2916,7 +2684,6 @@ mod tests {
         let tab = tab_label("a");
         assert!(display_label_is_bar(&rail));
         assert!(!display_label_is_bar(&tab));
-        // edge::aside sees one entry per display, the bar's label.
         let frame = Frame {
             x: 0.0,
             y: 0.0,
@@ -2979,7 +2746,6 @@ mod tests {
         labels.remember(0x20, "bar-b");
         assert_eq!(labels.get(0x10), Some("bar-a"));
         assert_eq!(labels.get(0x30), None);
-        // A label recreated in a new window moves to the new address.
         labels.remember(0x30, "bar-a");
         assert_eq!(labels.get(0x10), None);
         assert_eq!(labels.get(0x30), Some("bar-a"));
@@ -2992,13 +2758,9 @@ mod tests {
     fn a_reused_panel_gets_its_frame_even_when_the_target_is_unchanged() {
         let top = rect(0.0, 950.0);
         let moved = rect(0.0, 1400.0);
-        // Shown and in place: nothing to do.
         assert!(!frame_stale(Some(top), top, top));
-        // Parked, then reused for the same display: apply it again.
         assert!(frame_stale(None, top, top));
-        // AppKit moved the window behind the cache's back.
         assert!(frame_stale(Some(top), moved, top));
-        // The display moved.
         assert!(frame_stale(Some(top), top, moved));
     }
 
@@ -3007,10 +2769,8 @@ mod tests {
         let mut monitoring = Monitoring::<u32>::default();
         assert_eq!(monitoring.stop(), None);
         assert_eq!(monitoring.start("bar-a".into(), 1), None);
-        // Moving the keyboard to another bar replaces the first monitor.
         assert_eq!(monitoring.start("bar-b".into(), 2), Some(1));
         assert_eq!(monitoring.stop(), Some(("bar-b".into(), 2)));
-        // A second release finds nothing to remove or announce.
         assert_eq!(monitoring.stop(), None);
     }
 

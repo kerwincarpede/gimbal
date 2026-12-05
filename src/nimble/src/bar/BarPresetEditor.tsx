@@ -3,10 +3,8 @@ import { Segmented, Switch } from "../app/controls";
 import type { BarPresetChange, BarPresetEntry } from "./api";
 import { DEFAULT_PRESET, DEFAULT_PRESET_NAME, PRESET_SECTIONS, copyName, presetValues, storedPreset, type PresetField, type PresetValues } from "./preset";
 
-/** Shown when the status lists no presets, such as from an older build. */
 const FALLBACK: BarPresetEntry[] = [{ name: DEFAULT_PRESET_NAME, readOnly: true, values: storedPreset(DEFAULT_PRESET) }];
 
-/** How long the editor waits after the last change before saving, so the bars follow a dragged slider. */
 const SAVE_DELAY = 120;
 
 function formatted(value: number, step: number, unit: string): string {
@@ -54,7 +52,6 @@ function Field({ field, values, disabled, onChange }: {
   );
 }
 
-/** Picks the active preset and edits the user's own; Default stays read-only. */
 export default function BarPresetEditor({ active, presets, disabled, onChange }: {
   active: string;
   presets: BarPresetEntry[];
@@ -68,7 +65,6 @@ export default function BarPresetEditor({ active, presets, disabled, onChange }:
   const pending = useRef<number | null>(null);
   const names = entries.map((entry) => entry.name);
 
-  // Keyed on the stored values, not the entry object, which each status reload replaces.
   const stored = JSON.stringify(current.values);
   useEffect(() => {
     if (pending.current === null) setDraft(presetValues(JSON.parse(stored) as BarPresetEntry["values"]));
@@ -94,7 +90,6 @@ export default function BarPresetEditor({ active, presets, disabled, onChange }:
     onChange({ save: { name, values: storedPreset(draft) }, select: name });
   };
 
-  // Enter unmounts the focused input, which then blurs; only the first call renames.
   const renamed = useRef(false);
   const startRename = () => {
     renamed.current = false;

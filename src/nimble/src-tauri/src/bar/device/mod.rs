@@ -1,5 +1,3 @@
-//! The clock and device controls shared by all Workspace bars.
-
 #[cfg(target_os = "macos")]
 mod audio;
 #[cfg(any(test, target_os = "macos"))]
@@ -28,10 +26,8 @@ pub(super) use macos::{send_current, set_visible, start};
 #[cfg(target_os = "macos")]
 pub(super) use reading::{Changes, Interests};
 
-/// The CLI and key command have the same platform limitation as the bar.
 pub(crate) const DISPLAY_AWAKE_UNSUPPORTED: &str = "Keeping the display awake requires macOS.";
 
-/// Toggles display awake for keys and the CLI, even when the bar is off.
 #[cfg(unix)]
 pub(crate) fn toggle_display_awake(app: &tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -43,13 +39,11 @@ pub(crate) fn toggle_display_awake(app: &tauri::AppHandle) -> Result<(), String>
     }
 }
 
-/// Updates the panel's stop hint as the manager registers or releases the key.
 #[cfg(target_os = "macos")]
 pub(crate) fn set_awake_stop_chord(app: &tauri::AppHandle, chord: Option<String>) {
     macos::set_awake_stop_chord(app, chord);
 }
 
-/// Releases the display-sleep assertion when Nimble exits, even with no bars shown.
 pub(crate) fn shutdown(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     macos::shutdown(app);
@@ -57,8 +51,6 @@ pub(crate) fn shutdown(app: &tauri::AppHandle) {
     let _ = app;
 }
 
-/// Lets someone click the cup to stop keeping the display awake. Starting
-/// display awake is reserved for the key and CLI command.
 #[tauri::command]
 pub(crate) fn set_display_awake(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     if enabled {
@@ -75,7 +67,6 @@ pub(crate) fn set_display_awake(window: tauri::WebviewWindow, enabled: bool) -> 
     }
 }
 
-/// Gives the bar its initial reading without sampling on demand.
 #[tauri::command]
 pub(crate) fn device_reading(window: tauri::WebviewWindow) -> Result<Snapshot, String> {
     #[cfg(target_os = "macos")]
@@ -87,7 +78,6 @@ pub(crate) fn device_reading(window: tauri::WebviewWindow) -> Result<Snapshot, S
     }
 }
 
-/// Sets the default output's volume in whole percent and returns the native reading.
 #[tauri::command]
 pub(crate) async fn set_volume(
     window: tauri::WebviewWindow,
@@ -106,7 +96,6 @@ pub(crate) async fn set_volume(
     }
 }
 
-/// Sets mute on the default output and returns the native reading.
 #[tauri::command]
 pub(crate) async fn set_muted(
     window: tauri::WebviewWindow,
@@ -126,7 +115,6 @@ pub(crate) async fn set_muted(
     }
 }
 
-/// Lists the sound outputs for the Volume panel's picker.
 #[tauri::command]
 pub(crate) fn audio_outputs(window: tauri::WebviewWindow) -> Result<Vec<OutputChoice>, String> {
     #[cfg(target_os = "macos")]
@@ -138,7 +126,6 @@ pub(crate) fn audio_outputs(window: tauri::WebviewWindow) -> Result<Vec<OutputCh
     }
 }
 
-/// Makes another output the default. The new output's reading follows as an event.
 #[tauri::command]
 pub(crate) fn set_audio_output(window: tauri::WebviewWindow, output_id: u32) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -152,7 +139,6 @@ pub(crate) fn set_audio_output(window: tauri::WebviewWindow, output_id: u32) -> 
     }
 }
 
-/// The last 12 hours of battery charge, sampled every 30 minutes, for the Battery panel.
 #[tauri::command]
 pub(crate) fn battery_history(
     window: tauri::WebviewWindow,
@@ -166,7 +152,6 @@ pub(crate) fn battery_history(
     }
 }
 
-/// Reads the battery's cycle count, capacity and condition for an opening Battery panel.
 #[tauri::command]
 pub(crate) fn battery_health(
     window: tauri::WebviewWindow,

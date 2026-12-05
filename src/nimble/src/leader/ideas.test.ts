@@ -27,10 +27,8 @@ describe("leader ideas", () => {
       { type: "workspace", key: "w", label: "Launch Work", profileId: "work", mode: "activate" },
       { type: "workspace", key: "W", label: "Rearrange Work", profileId: "work", mode: "restore" },
       { type: "workspace", key: "r", label: "Launch Writing", profileId: "writing", mode: "activate" },
-      // A name with no letters takes the first free letter.
       { type: "workspace", key: "a", label: "Launch !!", profileId: "w2", mode: "activate" },
     ]);
-    // The macOS layout is no use on Windows.
     expect(labels(ideaItems("workspaces", profiles.slice(0, 1), "windows", false))).toEqual(["Launch Work"]);
   });
 

@@ -1,5 +1,3 @@
-//! The shared AI usage state, and what changed in it.
-
 use serde::Serialize;
 
 use super::AiUsageDisplay;
@@ -12,7 +10,6 @@ use super::{
     providers::{Error, Reading},
 };
 
-/// Whether Refresh can run or is currently checking. Mirrors `AiRefresh` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Refresh {
@@ -20,24 +17,19 @@ struct Refresh {
     running: bool,
 }
 
-/// What a bar receives. Mirrors `AiUsage` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Usage {
     revision: u64,
     summary: Summary,
-    /// Only for a bar with the panel open.
     providers: Option<Vec<ProviderView>>,
     refresh: Refresh,
     display: AiUsageDisplay,
 }
 
-/// Which parts changed since the last time they were announced.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Changes {
-    /// The ring on the bar.
     pub summary: bool,
-    /// The panel: providers, limits, ages and the footer.
     pub detail: bool,
 }
 
@@ -63,7 +55,6 @@ pub(super) struct State {
 }
 
 impl State {
-    /// Updates the selection without dropping readings for providers that are still selected.
     #[cfg(any(target_os = "macos", test))]
     pub(super) fn configure(&mut self, settings: &AiUsageSettings, now: i64) -> Changes {
         self.interval_minutes = settings.interval_minutes;
@@ -91,7 +82,6 @@ impl State {
         changes
     }
 
-    /// Keeps the last good limits on failure, but marks them stale immediately.
     #[cfg(any(target_os = "macos", test))]
     pub(super) fn checked(
         &mut self,
@@ -115,8 +105,6 @@ impl State {
         self.recompute(now)
     }
 
-    /// Starts from readings saved before Nimble last quit. Called once, before
-    /// `configure`, which drops any provider no longer selected.
     pub(super) fn restore(&mut self, saved: Readings) {
         for (id, provider) in saved {
             if provider.checked_at.is_some() && !provider.limits.is_empty() {
@@ -125,7 +113,6 @@ impl State {
         }
     }
 
-    /// The readings worth saving: every provider's last good check.
     pub(super) fn saved(&self) -> Readings {
         self.readings
             .iter()
@@ -134,12 +121,10 @@ impl State {
             .collect()
     }
 
-    /// When a provider was last checked successfully, in Unix seconds.
     pub(super) fn checked_at(&self, id: &str) -> Option<i64> {
         self.readings.get(id)?.checked_at
     }
 
-    /// Records when a provider that is limiting checks will be tried again.
     #[cfg(any(target_os = "macos", test))]
     pub(super) fn set_retry(&mut self, id: ProviderId, at: Option<i64>, now: i64) -> Changes {
         let Some(provider) = self.readings.get_mut(id.id()) else {
@@ -152,9 +137,7 @@ impl State {
         self.recompute(now)
     }
 
-    /// Ages and pace move with time, even between checks.
     pub(super) fn recompute(&mut self, now: i64) -> Changes {
-        // Slow schedules should not make healthy readings look stale between checks.
         let stale_after = view::STALE_AFTER.max((i64::from(self.interval_minutes) + 1) * 60);
         let next = view::build(&self.readings, now, stale_after);
         let changes = Changes {
@@ -181,7 +164,6 @@ impl State {
         changes
     }
 
-    /// Only a bar with its panel open gets the detailed provider readings.
     pub(super) fn usage(&self, detail: bool) -> Usage {
         Usage {
             revision: self.revision,

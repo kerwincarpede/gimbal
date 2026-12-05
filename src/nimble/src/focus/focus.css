@@ -1,4 +1,3 @@
-/* The focus highlight's mark, shared by the overlay and Focus's preview. */
 .hl-mark {
   position: absolute;
   box-sizing: border-box;
@@ -16,7 +15,6 @@
   animation: hl-flash 520ms ease-out both;
 }
 
-/* While the window is dragged, the mark stays on it rather than gliding behind. */
 .hl-mark.hl-moving {
   transition: none;
 }
@@ -27,15 +25,12 @@
   100% { opacity: var(--hl-o); }
 }
 
-/* Everything but the focused window dims. The spread reaches past any
-   display, whichever corner the window sits in. */
 .hl-dimming {
   position: absolute;
   pointer-events: none;
   box-shadow: 0 0 0 100000px rgb(0 0 0 / calc(var(--hl-dim) * 100%));
 }
 
-/* The focused window is on another display: dim this one whole. */
 .hl-dim-all {
   inset: 0;
   box-shadow: none;
@@ -84,14 +79,11 @@
   background: var(--hl-color);
 }
 
-/* Without a compositor the overlay is cut to the mark's rectangles, so
-   solid marks stay square: rounded corners would show the cut's edges. */
 .hl-solid,
 .hl-solid .hl-c {
   border-radius: 0;
 }
 
-/* Window management paused: the mark turns dashed. */
 .hl-paused,
 .hl-paused .hl-c {
   border-style: dashed;
@@ -104,7 +96,6 @@
   }
 }
 
-/* The overlay window: nothing but the mark, and nothing to click. */
 html.highlight-window,
 html.highlight-window body,
 html.highlight-window #root {
@@ -118,8 +109,6 @@ html.highlight-window #root {
   inset: 0;
 }
 
-/* Focus: on one screen. The preview on the left; presets, the controls
-   and when it shows are tabs on the right, so only one set shows at once. */
 .focus-page {
   display: grid;
   gap: 14px;
@@ -232,7 +221,6 @@ html.highlight-window #root {
   letter-spacing: 0.04em;
 }
 
-/* The chosen preset's tick, over its preview's corner. */
 .focus-preset-check {
   position: absolute;
   top: 10px;
@@ -289,7 +277,6 @@ html.highlight-window #root {
   height: 66px;
 }
 
-/* The preview's windows scale to its size. */
 .focus-preview {
   aspect-ratio: 446 / 260;
   max-height: 260px;
@@ -347,7 +334,6 @@ html.highlight-window #root {
   flex-basis: 100%;
 }
 
-/* Under the presets: where to go to change one. */
 .focus-next {
   display: flex;
   align-items: center;
@@ -369,7 +355,6 @@ html.highlight-window #root {
   margin-right: -2px;
 }
 
-/* Customise: Shape, Colour and Effects, one open at a time. */
 .focus-section + .focus-section {
   border-top: 1px solid var(--line);
 }
@@ -464,7 +449,6 @@ html.highlight-window #root {
   min-width: 0;
 }
 
-/* When it shows: each switch beside its name and what it does. */
 .focus-toggle {
   display: flex;
   align-items: center;
@@ -488,7 +472,6 @@ html.highlight-window #root {
   line-height: 1.4;
 }
 
-/* A setting whose control needs the whole row, under its name. */
 .focus-toggle.focus-wide {
   display: block;
 }
@@ -511,13 +494,11 @@ html.highlight-window #root {
   font-size: 12.5px;
 }
 
-/* A narrow window: the preview above the tabs. */
 @media (max-width: 760px) {
   .focus-body {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The preview and what it shows side by side, to leave the tabs room. */
   .focus-stage {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     align-items: start;
@@ -581,7 +562,6 @@ html.highlight-window #root {
   min-width: 80px;
 }
 
-/* A fixed width, so the track doesn't shift under the thumb as "9 px" becomes "10 px". */
 .focus-range output {
   flex: none;
   width: 5ch;

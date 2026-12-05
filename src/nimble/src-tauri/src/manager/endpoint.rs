@@ -1,5 +1,3 @@
-//! Version 1 uses newline-delimited JSON over a socket inside a private directory.
-
 use super::{
     Manager,
     command_log::{Code, Source, Verb},
@@ -32,7 +30,6 @@ fn directory() -> io::Result<PathBuf> {
 
 fn private(dir: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(dir)?;
-    // SAFETY: geteuid reads a process attribute without arguments.
     if !metadata.is_dir()
         || metadata.mode() & 0o077 != 0
         || metadata.uid() != unsafe { libc::geteuid() }
@@ -153,7 +150,6 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
         command => crate::tiling::actions::desk_verb(command).map(|verb| {
             crate::bar::release_keyboard();
             let result = manager.desk_command(verb, req.target.as_deref(), req.no_wrap);
-            // Report the focus the command left, not the one before it.
             manager.refresh();
             result
         }),
@@ -237,8 +233,6 @@ fn serve(mut stream: UnixStream, manager: &Manager) -> io::Result<()> {
             return Ok(());
         }
         let current = manager.state.lock().unwrap();
-        // Recheck the revision under the lock, including changes made during the write.
-        // A periodic full snapshot detects a subscriber that quietly disconnected.
         state = manager
             .changed
             .wait_timeout_while(current, Duration::from_secs(30), |s| s.revision == revision)
@@ -506,8 +500,6 @@ mod tests {
         assert_eq!(enabled, response(&mut first));
         assert_eq!(enabled, response(&mut second));
         drop(first);
-        // The subscribe request's own refresh runs the hiding check, which
-        // adds the fake's fallback reason, so the snapshot is one revision on.
         let latest = response(&mut request(manager.clone(), 1, "subscribe"));
         assert_eq!(latest["ownership"], "manager");
         assert_eq!(
@@ -528,7 +520,6 @@ mod tests {
         let enabled = response(&mut request(manager.clone(), 1, "enable"));
         assert_eq!(enabled["ownership"], "manager");
         assert_eq!(response(&mut subscriber), enabled);
-        // Settle the fake's fallback reason first, so the disable makes one change.
         let settled = response(&mut request(manager.clone(), 1, "status"));
         assert_eq!(
             settled["workspaceFallbackReason"],
@@ -902,8 +893,6 @@ mod tests {
                 displays: json!([]),
             })
             .with_bench(move |command, target| {
-                // Verify endpoint::serve does not hold `manager.state` while running
-                // `bench_command`, because real workspace execution locks it via `recipe`.
                 if let Some(m) = weak.get().and_then(|w| w.upgrade()) {
                     m.recipe(true);
                     m.recipe(false);
@@ -1009,15 +998,12 @@ mod tests {
             Some("1")
         );
 
-        // Bounded previous at the first Workspace stays on 1 with no error,
-        // for both canonical workspace-* and legacy desk-* spellings.
         for verb in ["workspace-previous", "desk-previous"] {
             let at_start = response(&mut desk_request(manager.clone(), 1, verb, None, true));
             assert!(at_start.get("error").is_none(), "{verb}");
             assert_eq!(focused_desk(&at_start).as_deref(), Some("1"), "{verb}");
         }
 
-        // Stepping forward with workspace-next and noWrap advances normally.
         let stepped = response(&mut desk_request(
             manager.clone(),
             1,
@@ -1028,7 +1014,6 @@ mod tests {
         assert!(stepped.get("error").is_none());
         assert_eq!(focused_desk(&stepped).as_deref(), Some("2"));
 
-        // Wrapping remains the default without noWrap.
         response(&mut target_request(
             manager.clone(),
             1,
@@ -1047,7 +1032,6 @@ mod tests {
         assert!(wrapped_back.get("error").is_none());
         assert_eq!(focused_desk(&wrapped_back).as_deref(), Some("7"));
 
-        // Unsupported arguments and combined strings are rejected.
         for verb in ["workspace-back", "desk-back", "status"] {
             assert_eq!(
                 response(&mut desk_request(manager.clone(), 1, verb, None, true))["error"],

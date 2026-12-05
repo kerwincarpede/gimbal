@@ -616,7 +616,6 @@ describe("captureItems", () => {
     expect(next.layouts![0].placements[0]).toBe(untouched);
     expect(next.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "Docs"]);
     expect(ambiguousPlacements(next, next.layouts![0]).size).toBe(0);
-    // Even if the peer has since closed, its saved exact selector is retained.
     const closedPeer = { ...open, windows: [open.windows[0]] };
     const afterClose = mergeCapturedWindows(profile, closedPeer, new Set(["w1"]), "linux", false);
     expect(afterClose.layouts![0].placements.map((p) => p.title)).toEqual(["Notes", "Docs"]);

@@ -202,7 +202,6 @@ it("shows Default without re-rendering forever when the status lists no presets"
   expect(await screen.findByRole("combobox", { name: "Preset" })).toHaveValue("Default");
   expect(screen.getByRole("slider", { name: "Height" })).toHaveValue("32");
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-  // A render loop trips React's update limit, which it reports here.
   expect(errors.mock.calls.flat().join(" ")).not.toMatch(/Maximum update depth/);
   errors.mockRestore();
 });

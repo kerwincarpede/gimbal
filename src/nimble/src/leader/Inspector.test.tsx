@@ -109,7 +109,6 @@ describe("LeaderSettings", () => {
     expect(calls).toContainEqual({ cmd: "leader_request", payload: { request: { kind: "recordTrigger", enabled: true } } });
     expect(screen.getByText("Press the key you want. Esc to stop.")).toBeInTheDocument();
     expect(key).toHaveTextContent("…");
-    // A held key repeating is not a new key.
     fireEvent.keyDown(key, { code: "F12", key: "F12", repeat: true });
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.keyDown(key, { code: "F12", key: "F12" });
@@ -207,7 +206,6 @@ describe("LeaderSettings", () => {
     expect(screen.getByText(/Press and release the key on its own/)).toBeInTheDocument();
     fireEvent.click(within(modes).getByRole("radio", { name: "Hold" }));
     expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, mode: "hold" } });
-    // Right ⌘ alone is not a shortcut, so Shortcut starts without a key.
     fireEvent.click(within(modes).getByRole("radio", { name: "Shortcut" }));
     expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, mode: "shortcut", key: "" } });
     expect(screen.queryByLabelText("Hold for")).not.toBeInTheDocument();
@@ -336,18 +334,15 @@ describe("LeaderSettings", () => {
     document.addEventListener("keydown", outside);
     try {
       const { onChange } = showLeader({ leader: { ...main, trigger: { ...main.trigger, mode: "hold" } } }, { platform: "linux", wayland: false });
-      // Not listening: Tab is ordinary navigation and reaches the page.
       const tab = fireEvent.keyDown(bigKey(), { code: "Tab", key: "Tab" });
       expect(tab).toBe(true);
       expect(outside).toHaveBeenCalledOnce();
       expect(onChange).not.toHaveBeenCalled();
 
-      // Listening: Tab is the leader key, and neither moves focus nor reaches the page.
       const key = await listen();
       expect(fireEvent.keyDown(key, { code: "Tab", key: "Tab" })).toBe(false);
       expect(outside).toHaveBeenCalledOnce();
       expect(onChange).toHaveBeenCalledWith({ ...main, trigger: { ...main.trigger, mode: "hold", key: "Tab" } });
-      // Esc while listening stops recording without closing what holds it.
       fireEvent.keyDown(await listen(), { code: "Escape", key: "Escape" });
       expect(outside).toHaveBeenCalledOnce();
     } finally {
@@ -367,14 +362,12 @@ describe("LeaderSettings", () => {
     fireEvent.click(within(quick).getByRole("button", { name: "Tab" }));
     expect(onChange).toHaveBeenLastCalledWith({ ...main, trigger: { ...main.trigger, key: "Tab" } });
 
-    // A shortcut records a combination instead.
     rerender(
       <HostContext.Provider value={{ platform: "linux", wayland: false }}>
         <LeaderSettings leader={code} leaders={[main, code]} status={status} saved onChange={onChange} />
       </HostContext.Provider>,
     );
     expect(screen.queryByRole("group", { name: "Or choose a key" })).not.toBeInTheDocument();
-    // A leader being added has nothing to remove yet.
     expect(screen.queryByRole("button", { name: "Remove leader" })).not.toBeInTheDocument();
     expect(screen.queryByText("Your only leader can't be removed.")).not.toBeInTheDocument();
 
@@ -648,7 +641,6 @@ describe("ItemSettings", () => {
     fireEvent.change(screen.getByLabelText("Address on Linux (this computer)"), { target: { value: "https://chat.example/x" } });
     expect(onChange.mock.lastCall?.[0]).toMatchObject({ autoLabel: true, action: { label: "chat.example" } });
 
-    // A blank label saved as the user's own still follows the next pick.
     show({ ...desk, autoLabel: false, label: "" });
     fireEvent.change(screen.getByLabelText("Bench"), { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
@@ -662,7 +654,6 @@ describe("ItemSettings", () => {
     fireEvent.change(select, { target: { value: "write" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...desk, autoLabel: true, profileId: "write", label: "Launch Writing" });
 
-    // A label the user wrote stays.
     const named: MenuItem = { ...desk, label: "Focus", profileId: "desk" };
     rerender(
       <HostContext.Provider value={{ platform: "linux", wayland: false }}>

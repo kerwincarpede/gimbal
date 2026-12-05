@@ -29,7 +29,6 @@ it("shows the lowest balance as a ring and a percentage", async () => {
   expect(button.querySelector(".bar-ai-arc")).not.toBeNull();
   fireEvent.click(button);
   expect(onClick).toHaveBeenCalledTimes(1);
-  // Mounting only reads the state Rust already has.
   expect(calls.map(({ cmd }) => cmd)).not.toContain("ai_usage_refresh");
 });
 
@@ -82,7 +81,6 @@ it("shows each provider's mark and lowest balance in provider-id order By provid
   const button = await screen.findByRole("button", {
     name: "AI usage: Claude: 64% left (Weekly); Codex: no reading; Gemini: 35% left (Daily), 33 min old; zed: 8% left (Monthly)",
   });
-  // Hover opens the panel, so no tooltip covers it.
   expect(button).not.toHaveAttribute("title");
   const items = Array.from(button.querySelectorAll<HTMLElement>(".bar-ai-provider-balance"));
   expect(items.map((item) => item.dataset.provider)).toEqual(["claude", "codex", "gemini", "zed-ai"]);
@@ -90,7 +88,6 @@ it("shows each provider's mark and lowest balance in provider-id order By provid
   expect(items.map((item) => item.dataset.state)).toEqual(["live", "none", "stale", "live"]);
   expect(items[2]).not.toHaveTextContent("33 min");
   expect(items[0].querySelector("svg.bar-ai-mark")).not.toBeNull();
-  // An unknown provider gets a monogram.
   expect(items[3].querySelector(".bar-ai-monogram")).toHaveTextContent("Z");
   expect(button.querySelector(".bar-ai-ring")).toBeNull();
   fireEvent.click(button);
@@ -118,7 +115,6 @@ it("lets By provider grow to fit its providers on a rail", async () => {
     );
     const button = await screen.findByRole("button", { name: /^AI usage: Claude/ });
     const shape = getComputedStyle(button);
-    // A fixed height would let three stacked providers draw over the next control.
     expect(shape.height).toBe("auto");
     expect(shape.flexDirection).toBe("column");
     expect(button.querySelectorAll(".bar-ai-provider-balance")).toHaveLength(4);

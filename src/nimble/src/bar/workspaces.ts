@@ -7,7 +7,6 @@ export interface WorkspaceSlot {
   showingElsewhere: boolean;
 }
 
-/** Gives each Workspace a stable label from its place in the configured order, across displays. */
 export function workspaceSlots(rows: BarWorkspace[], displayId: string): WorkspaceSlot[] {
   return rows.map((workspace, index) => ({
     workspace,
@@ -17,7 +16,6 @@ export function workspaceSlots(rows: BarWorkspace[], displayId: string): Workspa
   }));
 }
 
-/** Splits the visible slots at the camera, with the extra slot to its left. */
 export function splitSlots<T>(slots: T[], notched: boolean): [T[], T[]] {
   if (!notched) return [slots, []];
   const midpoint = Math.ceil(slots.length / 2);
@@ -26,7 +24,6 @@ export function splitSlots<T>(slots: T[], notched: boolean): [T[], T[]] {
 
 const SLOT_LIMIT = 10;
 
-/** Keeps the current Workspace and selections on other displays visible when possible. */
 export function limitSlots(slots: WorkspaceSlot[]): WorkspaceSlot[] {
   if (slots.length <= SLOT_LIMIT) return slots;
   const byPriority = [
@@ -34,7 +31,6 @@ export function limitSlots(slots: WorkspaceSlot[]): WorkspaceSlot[] {
     ...slots.filter((slot) => slot.showingElsewhere),
     ...slots.filter((slot) => !slot.current && !slot.showingElsewhere),
   ];
-  // The last slot opens the Workspaces overview.
   const visible = new Set(byPriority.slice(0, SLOT_LIMIT - 1));
   return slots.filter((slot) => visible.has(slot));
 }

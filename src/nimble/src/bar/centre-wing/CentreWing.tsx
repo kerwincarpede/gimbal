@@ -13,7 +13,6 @@ interface Props {
   fold: number | null;
 }
 
-/** One centred wing, with a clipped track on either side of the camera. */
 export function CentreWing({ leading, trailing, workspaces, limit, notched, presentation, fold }: Props) {
   const element = useRef<HTMLDivElement>(null);
   const animations = useRef<Animation[]>([]);
@@ -29,8 +28,6 @@ export function CentreWing({ leading, trailing, workspaces, limit, notched, pres
     let stopped = false;
     const report = () => {
       if (sending || stopped) return;
-      // Only the contents and the display's limit size this element. Neither
-      // the native window's width nor the half-wing transforms affect it.
       const width = Math.ceil(wing.getBoundingClientRect().width);
       if (width <= 0 || width === sent) return;
       sent = width;
@@ -59,8 +56,6 @@ export function CentreWing({ leading, trailing, workspaces, limit, notched, pres
     const finish = () => { void barWingUpdate(id).catch(() => {}); };
     const animate = appeared && !reducedMotion() && typeof Element.prototype.animate === "function";
     const halves = [...wing.querySelectorAll<HTMLElement>(".centre-wing-half")];
-    // If the bar is closed mid-grow, fold from the current pose instead of
-    // briefly jumping to the fully open wing.
     const poses = animate && folding ? halves.map((half) => {
       const { transform, opacity } = getComputedStyle(half);
       return { transform, opacity };

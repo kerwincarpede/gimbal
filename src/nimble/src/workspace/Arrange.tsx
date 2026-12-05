@@ -26,7 +26,6 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** A small drawing of a preset's rectangle on a screen. */
 function PresetIcon({ rect }: { rect: RelativeRect }) {
   return (
     <svg viewBox="0 0 28 18" aria-hidden="true">
@@ -41,7 +40,6 @@ interface CanvasProps {
   layout: SavedLayout;
   live: Displays | null;
   platform: Platform;
-  /** Apps App rules exclude here, from `useExcludedApps`. */
   excluded?: ExcludedApps;
   selected?: string | null;
   onSelect?: (placementId: string) => void;
@@ -49,7 +47,6 @@ interface CanvasProps {
   mini?: boolean;
 }
 
-/** The displays of one setup drawn to scale and in position, with each window's rectangle. */
 export function Canvas({ profile, layout, live, platform, excluded: excludedApps = new Set(), selected, onSelect, onDisplay, mini }: CanvasProps) {
   const displays = canvasDisplays(layout, live?.platform === platform ? live.displays : []);
   return (
@@ -103,10 +100,6 @@ interface ArrangeProps {
   onChange: (profile: Profile, options?: { quiet?: boolean }) => void;
 }
 
-/**
- * Arrange windows: pick a display setup, pick an app, then a preset, and the
- * window's rectangle snaps into place. Exact percentages sit under a disclosure.
- */
 export default function Arrange({ profile, displays, deskNames = null, onChange }: ArrangeProps) {
   const { platform, wayland } = useHost();
   const openAppRules = useOpenAppRules();

@@ -21,7 +21,6 @@ import {
   type RuleRow,
 } from "./ruleModel";
 
-/** What Add rule offers: Use Workspace layout is the same as no rule. */
 const ADD_HINTS: Record<RuleKind, string> = {
   float: "Stays in its Workspace, where you put it.",
   exclude: "Nimble never moves, sizes or hides it.",
@@ -39,16 +38,13 @@ interface Picked {
   bundleId?: string;
 }
 
-/** Picks an app, then Float or Exclude, and adds the rule. An app that already has a rule opens that rule instead. */
 export default function AddRuleDialog({ platform, rows, lookupBundleNames, saving, error, managing, isolated, shortName, onSave, onClose, onExisting }: {
   platform: Platform;
   rows: RuleRow[];
   lookupBundleNames: (ids: string[]) => Promise<Map<string, string>>;
   saving: boolean;
   error: string | null;
-  /** Whether Nimble is managing windows now. */
   managing: boolean;
-  /** Whether inactive Workspaces park their windows now. */
   isolated: boolean;
   shortName: (row: RuleRow | undefined) => string;
   onSave: (change: RuleChange) => void;

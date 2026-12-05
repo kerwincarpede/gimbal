@@ -2,7 +2,6 @@ import { targetProblem, type Action, type AppId, type Platform } from "../runtim
 import type { OpenWindow, OpenWindows, Placement, Profile, RelativeRect, SavedLayout, WorkspaceDisplay } from "./api";
 import { EXCLUDED_LABEL } from "./rules";
 
-/** Named work-area-relative rectangle presets offered in the visual editor. */
 export interface LayoutPreset {
   name: string;
   rect: RelativeRect;
@@ -21,12 +20,10 @@ export const LAYOUT_PRESETS: LayoutPreset[] = [
   { name: "Bottom-right quarter", rect: { x: 50, y: 50, width: 50, height: 50 } },
 ];
 
-/** The preset a rectangle matches exactly, if any. */
 export function presetOf(rect: RelativeRect): LayoutPreset | undefined {
   return LAYOUT_PRESETS.find(({ rect: r }) => r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height);
 }
 
-/** Clamps a work-area-relative rectangle so it stays inside 0–100%. */
 export function clampRect(rect: RelativeRect): RelativeRect {
   const round = (value: number) => (Number.isFinite(value) ? Math.round(value) : 0);
   const width = Math.min(100, Math.max(1, round(rect.width)));
@@ -36,7 +33,6 @@ export function clampRect(rect: RelativeRect): RelativeRect {
   return { x, y, width, height };
 }
 
-/** Updates one rectangle field while keeping the rectangle inside 0–100%. */
 export function updateRectField(
   rect: RelativeRect,
   field: keyof RelativeRect,
@@ -56,7 +52,6 @@ export function updateRectField(
   return clampRect({ ...rect, [field]: value });
 }
 
-/** Whether two display ID lists describe the same set of displays. */
 export function sameTopology(left: string[], right: string[]): boolean {
   const a = new Set(left.map((id) => id.trim()).filter(Boolean));
   const b = new Set(right.map((id) => id.trim()).filter(Boolean));
@@ -67,7 +62,6 @@ export function sameTopology(left: string[], right: string[]): boolean {
   return true;
 }
 
-/** Friendly display name from live displays, saved display names, or the stable ID. */
 export function displayLabel(
   id: string,
   layout: Pick<SavedLayout, "displayNames">,
@@ -79,13 +73,11 @@ export function displayLabel(
   return saved && saved.trim() ? saved : id;
 }
 
-/** Human-readable label for a saved display topology. */
 export function layoutTopologyLabel(layout: SavedLayout, liveDisplays: WorkspaceDisplay[]): string {
   if (layout.displays.length === 0) return "Empty setup";
   return layout.displays.map((id) => displayLabel(id, layout, liveDisplays)).join(" + ");
 }
 
-/** Items in `profile` that target an application on `platform`. */
 export function appItemsForPlatform(profile: Profile, platform: Platform): Action[] {
   return profile.items.filter((item) => item.targets[platform].type === "app");
 }
@@ -94,7 +86,6 @@ function normalizeDesktopId(id: string): string {
   return id.endsWith(".desktop") ? id.slice(0, -".desktop".length) : id;
 }
 
-/** Mirrors `apps::same_identity` in Rust for duplicate-selector validation. */
 export function sameAppIdentity(left: AppId, right: AppId): boolean {
   if (left.kind !== right.kind) return false;
   switch (left.kind) {
@@ -108,7 +99,6 @@ export function sameAppIdentity(left: AppId, right: AppId): boolean {
   }
 }
 
-/** Saved selectors that overlap: they remain editable but are never routed. */
 export function ambiguousPlacements(profile: Profile, layout: SavedLayout): Set<string> {
   const ambiguous = new Set<string>();
   for (const placement of layout.placements) {
@@ -124,7 +114,6 @@ export function ambiguousPlacements(profile: Profile, layout: SavedLayout): Set<
   return ambiguous;
 }
 
-/** Client-side layout validation mirroring `layout::validate` in Rust. */
 export function layoutProblem(profile: Profile): string | null {
   if (profile.waylandCommand) {
     const issue = targetProblem({ type: "command", command: profile.waylandCommand }, "linux");
@@ -175,7 +164,6 @@ export function layoutProblem(profile: Profile): string | null {
   return null;
 }
 
-/** Removes placements referencing a deleted item so the profile stays valid. */
 export function pruneLayoutsForRemovedItem(layouts: SavedLayout[], itemId: string): SavedLayout[] {
   return layouts.map((layout) => ({
     ...layout,
@@ -183,7 +171,6 @@ export function pruneLayoutsForRemovedItem(layouts: SavedLayout[], itemId: strin
   }));
 }
 
-/** Whether the profile has a restorable layout or Wayland command on the active platform. */
 export function profileHasLayoutForPlatform(profile: Profile, platform: Platform, wayland: boolean): boolean {
   const hasSaved = (profile.layouts ?? []).some(
     (layout) => layout.platform === platform && layout.placements.length > 0,
@@ -194,7 +181,6 @@ export function profileHasLayoutForPlatform(profile: Profile, platform: Platform
   return hasSaved;
 }
 
-/** Normalised preview box (0–100%) for arranging connected displays proportionally. */
 export interface DisplayPreviewBox {
   id: string;
   name: string;
@@ -207,7 +193,6 @@ export interface DisplayPreviewBox {
   height: number;
 }
 
-/** Computes a proportional multi-display layout preview for a saved topology. */
 export function buildDisplayPreview(
   layout: SavedLayout,
   liveDisplays: WorkspaceDisplay[],
@@ -260,7 +245,6 @@ export function buildDisplayPreview(
   }));
 }
 
-/** A display drawn on the arrange canvas, in percent of the canvas. */
 export interface CanvasDisplay {
   id: string;
   name: string;
@@ -271,13 +255,8 @@ export interface CanvasDisplay {
   height: number;
 }
 
-/** The canvas is 16:7. */
 const CANVAS = { width: 1600, height: 700 };
 
-/**
- * Lays a display setup out on the canvas, to scale and in position when its
- * displays are connected, side by side when they are not.
- */
 export function canvasDisplays(layout: Pick<SavedLayout, "displays" | "displayNames">, live: WorkspaceDisplay[]): CanvasDisplay[] {
   const byId = new Map(live.map((display) => [display.id, display]));
   const allLive = layout.displays.length > 0 && layout.displays.every((id) => {
@@ -310,7 +289,6 @@ export function canvasDisplays(layout: Pick<SavedLayout, "displays" | "displayNa
   });
 }
 
-/** A new display setup for the displays connected now. */
 export function connectedSetup(platform: SavedLayout["platform"], displays: WorkspaceDisplay[]): SavedLayout {
   return {
     platform,
@@ -320,11 +298,6 @@ export function connectedSetup(platform: SavedLayout["platform"], displays: Work
   };
 }
 
-/**
- * Puts `windows` into the display setup for `displays`: each placement for
- * the same app (and title, when it has one) takes the window's place.
- * Returns the new layouts and how many placements moved or were added.
- */
 export function placeFromWindows(
   profile: Profile,
   platform: SavedLayout["platform"],
@@ -374,7 +347,6 @@ export function placeFromWindows(
   return { layouts, placed };
 }
 
-/** Why this row cannot safely supply a saved workspace selector. */
 export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]): string | null {
   if (window.excluded) return EXCLUDED_LABEL;
   const peers = all.filter((other) => sameAppIdentity(other.app, window.app));
@@ -388,7 +360,6 @@ export function captureAssignmentProblem(window: OpenWindow, all: OpenWindow[]):
 function orderedCapture(open: OpenWindows, chosen: Set<string>, assignments: boolean): OpenWindow[] {
   const picked = open.windows.filter((window) => !window.excluded && chosen.has(window.id));
   if (!assignments) return picked;
-  // Only managed, unambiguous rows participate; skipped rows keep their slots.
   const sorted = picked.filter((window) => !captureAssignmentProblem(window, open.windows)).sort((a, b) => {
     if (a.assignment?.state !== "managed" || b.assignment?.state !== "managed") return 0;
     return a.assignment.desk.localeCompare(b.assignment.desk) || a.assignment.order - b.assignment.order;
@@ -397,7 +368,6 @@ function orderedCapture(open: OpenWindows, chosen: Set<string>, assignments: boo
   return picked.map((window) => captureAssignmentProblem(window, open.windows) ? window : sorted[index++]);
 }
 
-/** Updates only ticked windows, retaining every unticked placement and its order. */
 export function mergeCapturedWindows(profile: Profile, open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"], assignments: boolean): Profile {
   const captured = captureItems(open, chosen, platform, assignments);
   const items = [...profile.items];
@@ -443,14 +413,12 @@ export function mergeCapturedWindows(profile: Profile, open: OpenWindows, chosen
       changed.push(next);
     }
   });
-  // Only successful assignments exchange slots; unticked and skipped rows stay put.
   let row = 0;
   layouts[index] = { ...before, displayNames: { ...before.displayNames, ...layout.displayNames },
     placements: assignments ? placements.map((placement) => reorder.has(placement.id) ? changed[row++] : placement) : placements };
   return { ...profile, items, layouts };
 }
 
-/** What a group of captured windows of one app becomes: one item, a placement per window. */
 export function captureItems(open: OpenWindows, chosen: Set<string>, platform: SavedLayout["platform"], assignments = false): { items: Action[]; layouts: SavedLayout[] } {
   const picked = orderedCapture(open, chosen, assignments);
   const groups: { app: OpenWindow["app"]; name: string; windows: OpenWindow[] }[] = [];

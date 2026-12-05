@@ -21,17 +21,10 @@ import { setupSteps, type SetupExisting, type StepId } from "./steps";
 import "./onboarding.css";
 
 interface Props {
-  /** What existed when setup opened; its steps are skipped. */
   existing?: SetupExisting;
-  /** Setup is over, finished or skipped; go to the page given. */
   onDone: (next: View) => void;
 }
 
-/**
- * First-run setup in a dialog over the window: Welcome, Permissions (macOS
- * and Wayland only), Main leader, First Bench, Done. Skip setup is on
- * every step before Done, and finishing or skipping is remembered.
- */
 export default function FirstRun({ existing, onDone }: Props) {
   const { platform, wayland } = useHost();
   const { config, status, save } = useLeaders();
@@ -39,7 +32,6 @@ export default function FirstRun({ existing, onDone }: Props) {
   const [displays, setDisplays] = useState<Displays | null>(null);
   const steps = setupSteps(platform, wayland, existing);
   const [step, setStep] = useState<StepId>("welcome");
-  // Steps left with Continue; only these can be opened again from the step list.
   const [passed, setPassed] = useState<ReadonlySet<StepId>>(new Set());
   const [direction, setDirection] = useState(1);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
@@ -57,21 +49,18 @@ export default function FirstRun({ existing, onDone }: Props) {
   const main = config?.leaders[0] ?? null;
   const suggestions = suggestedTriggers(platform, !wayland && !!status?.nativeInput, status?.suggestions ?? [], status?.hyper);
   const chosen: Trigger = trigger ?? main?.trigger ?? suggestions[0] ?? { key: "", mode: "shortcut", holdMs: DEFAULT_HOLD_MS };
-  // The Permissions step can disappear once the platform is known.
   const current = steps.some((s) => s.id === step) ? step : "welcome";
   const index = steps.findIndex((s) => s.id === current);
   const at = (id: StepId) => steps.findIndex((s) => s.id === id);
 
   useEffect(() => {
     workspace({ kind: "displays" }).then(setDisplays).catch(() => {});
-    // macOS grants permissions in System Settings; check again when the user comes back.
     const check = () => runtime({ kind: "permissions" }).then(setPermissions).catch(() => {});
     void check();
     window.addEventListener("focus", check);
     return () => window.removeEventListener("focus", check);
   }, []);
 
-  // Move focus before paint so the button can receive keys as soon as it shows Listening.
   useLayoutEffect(() => {
     if (listening) cap.current?.focus();
   }, [listening]);
@@ -81,7 +70,6 @@ export default function FirstRun({ existing, onDone }: Props) {
     return () => void request({ kind: "recordTrigger", enabled: false }).catch(() => {});
   }, [listening]);
 
-  // A new step moves focus to its heading, so a screen reader reads it next.
   useEffect(() => {
     if (moved.current) heading.current?.focus();
   }, [current]);
@@ -99,7 +87,6 @@ export default function FirstRun({ existing, onDone }: Props) {
     go(to);
   };
 
-  /** Saves the main leader with the chosen key, which also writes the configuration file. Resolves to its ID. */
   const keep = async (): Promise<string | null> => {
     if (!config) return null;
     const first = main ? { ...main, trigger: chosen } : { ...newLeader("Main"), trigger: chosen };
@@ -111,10 +98,7 @@ export default function FirstRun({ existing, onDone }: Props) {
   const finish = async (next: View = "live-workspaces") => {
     if (closing) return;
     setClosing(true);
-    // Remembered first, so setup stays closed even when nothing can be saved.
     dismissSetup();
-    // Saving makes the configuration exist. A key is only kept once the user
-    // chose one; skipping invents nothing and keeps what was saved.
     if (!(index > at("leader") && (await keep())) && config) await save(config);
     onDone(next);
   };
@@ -123,7 +107,6 @@ export default function FirstRun({ existing, onDone }: Props) {
     if (!listening || event.repeat) return;
     event.preventDefault();
     if (event.code === "Escape") {
-      // Esc stops listening; it doesn't close setup.
       event.stopPropagation();
       setListening(false);
       return;
@@ -177,7 +160,6 @@ export default function FirstRun({ existing, onDone }: Props) {
     );
   };
 
-  // The notice to come back is only useful while a permission is still needed.
   const waiting = opened && (permissions?.accessibility === "needed" || permissions?.inputMonitoring === "needed");
   const phrase = triggerPhrase(chosen, platform);
   const title = (text: string) => <h3 ref={heading} tabIndex={-1}>{text}</h3>;

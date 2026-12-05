@@ -1,7 +1,6 @@
 import { useContext, type ReactNode } from "react";
 import { PanelTitleContext } from "./titleContext";
 
-/** The studio's compact header: title and muted subtitle on the left, a chip or action on the right. */
 export function PanelHeader({ title, subtitle, children, hidden = false }: { title: string; subtitle?: ReactNode; children?: ReactNode; hidden?: boolean }) {
   const heading = useContext(PanelTitleContext);
   return (
@@ -15,7 +14,6 @@ export function PanelHeader({ title, subtitle, children, hidden = false }: { tit
   );
 }
 
-/** The small refresh glyph the studio uses on its buttons and chips. */
 export function RefreshGlyph() {
   return (
     <svg className="bar-glyph" viewBox="0 0 16 16" aria-hidden="true">

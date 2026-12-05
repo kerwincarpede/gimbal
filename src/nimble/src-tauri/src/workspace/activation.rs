@@ -1,5 +1,3 @@
-//! Serialises bench runs and layout restores, reporting only what was observed.
-
 use std::collections::BTreeSet;
 use std::collections::HashSet;
 use std::path::Path;
@@ -23,7 +21,6 @@ use super::{
     profiles::Profile,
 };
 
-/// Mirrors `ActivationMode` in `src/workspace/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum ActivationMode {
@@ -32,7 +29,6 @@ pub(super) enum ActivationMode {
     Restore,
 }
 
-/// Mirrors `Activation` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Activation {
@@ -45,7 +41,6 @@ pub(super) struct Activation {
     layout: Option<LayoutOutcome>,
 }
 
-/// Mirrors `ActivationState` in `src/workspace/api.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum ActivationState {
@@ -55,7 +50,6 @@ enum ActivationState {
     Cancelled,
 }
 
-/// Mirrors `ItemProgress` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, Serialize)]
 struct ItemProgress {
     id: String,
@@ -65,7 +59,6 @@ struct ItemProgress {
     placements: Vec<PlacementResult>,
 }
 
-/// Mirrors `ItemResult` in `src/workspace/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub(super) enum ItemResult {
@@ -82,10 +75,6 @@ pub(super) enum ItemResult {
 }
 
 impl Activation {
-    /// A short account of what did not fully succeed, or `None` when every
-    /// item ran and any layout was restored. A leader-started activation
-    /// shows it in the overlay, so a partial result is never reported as
-    /// success just because nobody was watching the benches page.
     pub(super) fn shortfall(&self) -> Option<String> {
         let mut parts = Vec::new();
         let total = self.items.len();
@@ -106,16 +95,12 @@ impl Activation {
             .filter(|item| item.result == ItemResult::Unavailable)
             .collect();
         match self.mode {
-            // Activate and Switch mark an item unavailable when it has no
-            // target on this platform.
             ActivationMode::Activate | ActivationMode::Switch if !unavailable.is_empty() => parts
                 .push(format!(
                     "{} {} unavailable on this platform.",
                     of_items(unavailable.len(), total),
                     is_are(unavailable.len())
                 )),
-            // A restore marks an item unavailable when none of its windows
-            // could be placed; each placement says why.
             ActivationMode::Restore => {
                 for item in unavailable {
                     let reason = item
@@ -142,8 +127,6 @@ impl Activation {
                     {
                         Some(message)
                     }
-                    // An excluded app is reported in every mode; a restore
-                    // already named an item none of whose windows moved.
                     PlacementResult::Skipped { message }
                         if self.mode == ActivationMode::Switch
                             || (message == EXCLUDED_PLACEMENT
@@ -203,8 +186,6 @@ impl Activation {
 }
 
 impl Activation {
-    /// What the activity log keeps of this run, ended at `at`, or `None`
-    /// while it is still running.
     pub(super) fn activity(&self, at: u64) -> Option<ActivityEntry> {
         let state = match self.state {
             ActivationState::Finished => ActivityState::Finished,
@@ -235,7 +216,6 @@ impl Activation {
         })
     }
 
-    /// "Slack was already running.", for an activation that reused apps.
     fn reused(&self) -> Option<String> {
         if self.mode != ActivationMode::Activate {
             return None;
@@ -257,7 +237,6 @@ impl Activation {
     }
 }
 
-/// "1 of 1 item", "2 of 3 items".
 fn of_items(count: usize, total: usize) -> String {
     let noun = if total == 1 { "item" } else { "items" };
     format!("{count} of {total} {noun}")
@@ -267,8 +246,6 @@ fn is_are(count: usize) -> &'static str {
     if count == 1 { "is" } else { "are" }
 }
 
-/// Ends `text` with a full stop unless it already ends a sentence, so
-/// reasons from commands and adapters join into readable text.
 fn sentence(text: &str) -> String {
     let text = text.trim();
     if text.ends_with(['.', '!', '?']) {
@@ -306,7 +283,6 @@ impl Activations {
         self.update(|state| state.previous_bench.clone())
     }
 
-    /// Serialises the final focus/desk selection with reserving a newer run.
     pub(super) fn with_current_run<T>(
         &self,
         run_id: u32,
@@ -363,7 +339,6 @@ impl Activations {
         )
     }
 
-    /// Reserves a layout restore that reports only the given items.
     #[cfg(test)]
     pub(super) fn start_restore(
         &self,
@@ -490,8 +465,6 @@ impl Activations {
         let _ = self.execute_run_with_layout(run_id, generation, items, run_item, finish_layout);
     }
 
-    /// Executes `items` only while `(run_id, generation)` remains the active
-    /// run. Returns `None` without modifying shared state if superseded.
     pub(super) fn execute_run_with_layout(
         &self,
         run_id: u32,
@@ -811,7 +784,6 @@ pub(super) fn plan_layout<'a, D>(
     }
 }
 
-/// Rejects a restore before the desktop is opened when the profile has nothing to restore.
 pub(super) fn check_restore(
     profile: &Profile,
     platform: Platform,
@@ -831,12 +803,6 @@ pub(super) fn check_restore(
     }
 }
 
-/// Lists the items a layout restore reports on.
-///
-/// Only items placed in the selected display setup are listed, so an item
-/// placed only in another setup is left out instead of shown as unavailable.
-/// When the desktop could not be read, every item placed in a setup for this
-/// platform is listed so each one reports why.
 pub(super) fn restore_items<D>(
     profile: &Profile,
     platform: Platform,
@@ -949,10 +915,6 @@ pub(super) fn restore_item_placements<D: WindowAccess>(
     }
 }
 
-/// Inspects existing apps' open windows without moving them and places only
-/// newly launched windows during a warm bench switch. Returns the placement
-/// results and an optional `(app, window)` candidate to focus once the switch
-/// completes without being superseded.
 pub(super) fn switch_item_placements<D: WindowAccess>(
     plan: &LayoutPlan<'_, D>,
     item: &Action,
@@ -1372,7 +1334,6 @@ mod tests {
 
         activations.start(&profile).unwrap();
         activations.execute(profile.clone(), |item| match item.label.as_str() {
-            // A reason without a full stop still ends its sentence.
             "Editor" => ItemResult::Failed {
                 reason: "Not found (gtk-launch exited with code 2)".into(),
             },
@@ -1395,7 +1356,6 @@ mod tests {
             "Work was not fully activated. It was cancelled, so 3 of 4 items were skipped."
         );
 
-        // Cancelling during the only item skips nothing, and says no count.
         let single = Profile {
             items: profile.items[..1].to_vec(),
             ..profile.clone()
@@ -1417,7 +1377,6 @@ mod tests {
             "Work was not fully activated. 1 of 1 item is unavailable on this platform."
         );
 
-        // A restore's unplaced window is not found, not unavailable here.
         activations.start_restore(&single, &single.items).unwrap();
         activations.execute_with_layout(
             &single.items,
@@ -1443,7 +1402,6 @@ mod tests {
         );
         assert!(!message.contains("unavailable on this platform"));
 
-        // An excluded window in a partly placed restore is named once.
         activations.start_restore(&single, &single.items).unwrap();
         activations.execute_with_layout(
             &single.items,
@@ -1498,7 +1456,6 @@ mod tests {
             Some("Slack and Zoom were already running.")
         );
 
-        // A shortfall wins over reused apps.
         activations.start(&profile).unwrap();
         let mut results = vec![
             ItemResult::Reused,
@@ -1535,7 +1492,6 @@ mod tests {
         reused.mode = ActivationMode::Restore;
         assert_eq!(reused.reused(), None);
 
-        // A cancelled run records how far it got.
         activations.start(&profile).unwrap();
         let id = activations.current().unwrap().id;
         activations.execute(profile, |_| {
@@ -1763,7 +1719,6 @@ mod tests {
             }],
         });
 
-        // Native restore places matched window without launching.
         let desktop = FakeDesktop {
             windows: vec![Window {
                 handle: 11,
@@ -1827,7 +1782,6 @@ mod tests {
         assert_eq!(done.items[0].result, ItemResult::Reused);
         assert_eq!(done.items[0].placements.len(), 1);
 
-        // Unavailable adapter reports permission/capability failure without claiming Reused.
         let denied = plan_layout::<FakeDesktop>(
             &laid_out,
             Platform::Linux,
@@ -1854,7 +1808,6 @@ mod tests {
             })
         );
 
-        // Empty selected topology in Restore mode reports Unavailable instead of Restored.
         let empty_selected: LayoutPlan<'_, FakeDesktop> = LayoutPlan::Selected {
             desktop: FakeDesktop {
                 windows: Vec::new(),
@@ -1884,7 +1837,6 @@ mod tests {
             Some(LayoutOutcome::Unavailable { message }) if message.contains("no window placements")
         ));
 
-        // Wayland without compositor command reports launch-only honestly.
         let wayland_only = plan_layout::<FakeDesktop>(
             &laid_out,
             Platform::Linux,
@@ -2009,8 +1961,6 @@ mod tests {
                 .all(|item| item.result != ItemResult::Unavailable)
         );
 
-        // Nothing to restore on Wayland without a command or on a platform
-        // without layouts, and a Wayland plan lists no native items.
         assert!(check_restore(&profile, Platform::Windows, false).is_err());
         let mut no_layouts = profile.clone();
         no_layouts.layouts.clear();
@@ -2028,7 +1978,6 @@ mod tests {
         assert!(restore_items(&profile, Platform::Linux, &wayland).is_empty());
     }
 
-    /// Lists no windows until the given call, then one "Main" window.
     struct StartingDesktop {
         ready_on: usize,
         calls: Cell<usize>,
@@ -2102,7 +2051,6 @@ mod tests {
         };
         let editor = action("Editor", app("org.example.Editor"));
 
-        // A launched app is polled until its window appears, then placed.
         let launched = plan(2);
         let results = restore_item_placements(
             &launched,
@@ -2122,7 +2070,6 @@ mod tests {
         assert_eq!(desktop.calls.get(), 2);
         assert_eq!(desktop.placed.borrow().len(), 1);
 
-        // A failed launch skips its placements without looking for windows.
         let failed = plan(1);
         let results = restore_item_placements(
             &failed,
@@ -2224,7 +2171,6 @@ mod tests {
         bench_c.id = "c".into();
         bench_c.name = "Bench C".into();
 
-        // Launch run cannot be superseded by Switch, and records current_bench.
         let (launch_run, launch_gen) = activations.start_activate_run(&bench_a).unwrap();
         assert!(activations.is_current_run(launch_run.id, launch_gen));
         assert!(activations.start_switch_run(&bench_b).is_err());
@@ -2238,7 +2184,6 @@ mod tests {
             |_, _| None,
         );
 
-        // Switching to Bench B updates history; a second switch to Bench C supersedes B.
         let (switch_b, gen_b) = activations.start_switch_run(&bench_b).unwrap();
         assert_eq!(activations.current_bench().as_deref(), Some("b"));
         assert_eq!(activations.previous_bench().as_deref(), Some("a"));
@@ -2247,7 +2192,6 @@ mod tests {
         assert!(activations.is_current_run(switch_c.id, gen_c));
         assert_eq!(activations.current_bench().as_deref(), Some("c"));
         assert_eq!(activations.previous_bench().as_deref(), Some("b"));
-        // Superseded switch exits cleanly without overwriting state.
         assert!(
             activations
                 .execute_run_with_layout(
@@ -2260,7 +2204,6 @@ mod tests {
                 .is_none()
         );
 
-        // Non-app items skip during warm switch unless listed in rerun_on_switch.
         let docs = action(
             "Docs",
             Target::Url {
@@ -2304,8 +2247,6 @@ mod tests {
         );
         assert_eq!(launcher.0.get(), 1);
 
-        // Warm switch preserves already-open app windows without calling desktop.place,
-        // and finalize_layout notes unsupported desk targets.
         let desktop = FakeDesktop {
             windows: vec![Window {
                 handle: 77,

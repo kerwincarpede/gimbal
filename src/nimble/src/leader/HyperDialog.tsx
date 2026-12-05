@@ -60,7 +60,6 @@ export default function HyperDialog({ hyper, nativeInput, leaders = [], onClose 
     }
   };
 
-  // A remap error belongs to the saved choice; once settings change, it is stale.
   const keyText = hyperKeyLabel(draft.key, platform);
   const mods = hyperModifiersLabel(draft.includeShift, platform);
   const shiftLabel = platform === "macos" ? "Include Shift (⇧)" : "Include Shift";

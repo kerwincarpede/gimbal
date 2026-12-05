@@ -1,5 +1,3 @@
-//! AppKit supplies visible display frames; Accessibility places app windows.
-
 use std::{
     ffi::c_void,
     ptr,
@@ -78,7 +76,6 @@ impl Desktop {
     }
 
     pub(in crate::workspace) fn check_access(&self) -> Result<(), String> {
-        // SAFETY: Reads this process's permission without prompting.
         if unsafe { AXIsProcessTrusted() } {
             Ok(())
         } else {
@@ -86,7 +83,6 @@ impl Desktop {
         }
     }
 
-    /// The regular apps running now: those with a Dock icon and a bundle ID.
     pub(in crate::workspace) fn running_apps(&self) -> Vec<RunningApp> {
         autoreleasepool(|_| {
             NSWorkspace::sharedWorkspace()
@@ -113,8 +109,6 @@ impl Desktop {
         })
     }
 
-    /// Names a window a capture lists: a standard window that is not
-    /// minimised. Sheets, panels and other subroles are left out.
     pub(in crate::workspace) fn window_key(
         &self,
         (window, _, _): &(CFType, i32, String),
@@ -145,7 +139,6 @@ impl Desktop {
     }
 }
 
-/// The window server's number for an AppKit display on this connection.
 pub(crate) fn screen_number(screen: &NSScreen) -> Option<u32> {
     Some(
         screen
@@ -157,9 +150,7 @@ pub(crate) fn screen_number(screen: &NSScreen) -> Option<u32> {
     )
 }
 
-/// The stable identifier the window manager uses for this display.
 pub(crate) fn display_uuid(raw_id: u32) -> Option<String> {
-    // SAFETY: Both CF functions return owned references when successful.
     unsafe {
         let uuid = CGDisplayCreateUUIDFromDisplayID(raw_id);
         if uuid.is_null() {
@@ -188,8 +179,6 @@ fn displays_on_main() -> Result<Vec<Display>, String> {
             let raw_id = screen_number(&screen)?;
             let id = display_uuid(raw_id)?;
             let frame = screen.visibleFrame();
-            // AppKit gives screen coordinates in points from the lower left.
-            // AX uses points from the upper left of the primary display.
             let work_area = Rect::from_edges(
                 frame.origin.x.ceil() as i32,
                 (desktop_top - frame.origin.y - frame.size.height).ceil() as i32,
@@ -223,7 +212,6 @@ fn ax_error(code: i32) -> String {
     )
 }
 
-/// Whether a window read failed because that window alone cannot be listed.
 fn skips_window(error: &str) -> bool {
     error == ax_error(INVALID_ELEMENT) || error == NO_GEOMETRY || error == UNSUPPORTED_GEOMETRY
 }
@@ -231,7 +219,6 @@ fn skips_window(error: &str) -> bool {
 fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, String> {
     let name = CFString::new(name);
     let mut value = ptr::null();
-    // SAFETY: element is an Accessibility object; the API populates a live out pointer.
     let result = unsafe {
         AXUIElementCopyAttributeValue(
             element.as_CFTypeRef(),
@@ -240,10 +227,7 @@ fn attribute(element: &CFType, name: &str) -> Result<Option<CFType>, String> {
         )
     };
     match result {
-        0 if !value.is_null() => {
-            // SAFETY: The non-null copy result is owned.
-            Ok(Some(unsafe { CFType::wrap_under_create_rule(value) }))
-        }
+        0 if !value.is_null() => Ok(Some(unsafe { CFType::wrap_under_create_rule(value) })),
         0 | UNSUPPORTED_ATTRIBUTE | NO_VALUE => Ok(None),
         code => Err(ax_error(code)),
     }
@@ -258,8 +242,6 @@ fn string(element: &CFType, name: &str) -> Result<Option<String>, String> {
 fn ax_geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Result<T, String> {
     let value = attribute(element, name)?.ok_or(NO_GEOMETRY)?;
     let mut data = T::default();
-    // SAFETY: Calls pair the geometry kind with its corresponding CGPoint
-    // or CGSize output. Only an AXValue may be passed to AXValueGetValue.
     if unsafe {
         value.type_of() == AXValueGetTypeID()
             && AXValueGetValue(value.as_CFTypeRef(), kind, (&raw mut data).cast())
@@ -284,7 +266,6 @@ fn frame(element: &CFType) -> Result<Rect, String> {
 fn settable(element: &CFType, name: &str) -> Result<bool, String> {
     let attribute = CFString::new(name);
     let mut settable = 0u8;
-    // SAFETY: The out pointer is a live byte, the Darwin Boolean representation.
     let result = unsafe {
         AXUIElementIsAttributeSettable(
             element.as_CFTypeRef(),
@@ -301,12 +282,10 @@ fn settable(element: &CFType, name: &str) -> Result<bool, String> {
 
 fn set_geometry<T>(element: &CFType, name: &str, kind: u32, data: &T) -> Result<(), String> {
     let attribute = CFString::new(name);
-    // SAFETY: Calls pair each kind with its matching live CGPoint or CGSize.
     let value = unsafe { AXValueCreate(kind, (data as *const T).cast()) };
     if value.is_null() {
         return Err("The requested window geometry could not be prepared.".into());
     }
-    // SAFETY: AXValueCreate returned an owned value. The call borrows it.
     let result = unsafe {
         let value = CFType::wrap_under_create_rule(value);
         AXUIElementSetAttributeValue(
@@ -407,8 +386,6 @@ impl WindowAccess for Desktop {
                 if pid <= 0 || pid as u32 == std::process::id() {
                     continue;
                 }
-                // SAFETY: The PID comes from NSRunningApplication. The create
-                // returns an owned reference. Set a timeout for requests to it.
                 let element = unsafe {
                     let element = AXUIElementCreateApplication(pid);
                     if element.is_null() {
@@ -433,7 +410,6 @@ impl WindowAccess for Desktop {
                                 .into(),
                         );
                     }
-                    // SAFETY: The array keeps each non-null element alive.
                     let window = unsafe {
                         if window.is_null() {
                             continue;
@@ -444,11 +420,6 @@ impl WindowAccess for Desktop {
                         }
                         value
                     };
-                    // A window closing mid-listing fails its own reads
-                    // (-25202), and one without geometry cannot be placed;
-                    // skip those. Any other error, such as a busy app
-                    // (-25204), fails the listing so an ambiguous match is
-                    // never narrowed to one window.
                     let read = || -> Result<Option<(Rect, String)>, String> {
                         if string(&window, "AXRole")?
                             .as_deref()
@@ -504,7 +475,6 @@ impl WindowAccess for Desktop {
         }
         let position = CGPoint::new(f64::from(rect.x), f64::from(rect.y));
         let size = CGSize::new(f64::from(rect.width), f64::from(rect.height));
-        // Moving first puts the window under the target monitor's size limits.
         set_geometry(window, "AXPosition", POSITION, &position)?;
         set_geometry(window, "AXSize", SIZE, &size)?;
         set_geometry(window, "AXPosition", POSITION, &position)?;
@@ -525,7 +495,6 @@ impl WindowAccess for Desktop {
         autoreleasepool(|_| {
             let app = NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)
                 .ok_or("The application has closed.")?;
-            // SAFETY: The AX element and CF arguments are alive throughout these calls.
             let raised = unsafe {
                 AXUIElementSetAttributeValue(
                     window.as_CFTypeRef(),
@@ -548,7 +517,6 @@ impl WindowAccess for Desktop {
     }
 }
 
-/// Read the frontmost bundle and the competing managers for this login.
 pub(in crate::workspace) fn manager_apps() -> (Option<String>, Option<String>) {
     autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();
@@ -577,8 +545,6 @@ pub(in crate::workspace) fn manager_apps() -> (Option<String>, Option<String>) {
     })
 }
 
-/// An app's name from its bundle ID, running or installed, for matching
-/// `appName` exclusion rules. Needs no Accessibility permission.
 pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
     let AppId::BundleId { id } = app else {
         return super::WindowIdentity::default();
@@ -602,10 +568,6 @@ pub(super) fn app_identity(app: &AppId) -> super::WindowIdentity {
     })
 }
 
-/// The app whose window is frontmost among other apps' ordinary windows on
-/// screen, from the window server's front-to-back list: the app used last
-/// before Nimble, as its name and bundle ID. Nimble's own windows and apps
-/// without a bundle ID give way to the next window.
 pub(in crate::workspace) fn last_app() -> Option<(String, String)> {
     use core_foundation::{dictionary::CFDictionary, number::CFNumber};
     use core_graphics::window::{
@@ -617,7 +579,6 @@ pub(in crate::workspace) fn last_app() -> Option<(String, String)> {
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
         kCGNullWindowID,
     )?;
-    // SAFETY: The window-list keys are constant CF strings.
     let (owner, layer) = unsafe {
         (
             CFString::wrap_under_get_rule(kCGWindowOwnerPID),
@@ -629,7 +590,6 @@ pub(in crate::workspace) fn last_app() -> Option<(String, String)> {
         if item.is_null() {
             continue;
         }
-        // SAFETY: Each item of the window list is a live CFDictionary.
         let info: CFDictionary<CFString, CFType> =
             unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
         let int = |key: &CFString| {

@@ -26,7 +26,6 @@ const bundleRequests = (calls: CommandCall[]) => calls.filter((call) => call.cmd
 
 const builtin = { id: "built-in-uuid", name: "Built-in", primary: true, builtIn: true, workArea: { x: 0, y: 0, width: 100, height: 80 } };
 
-/** Applies a rule change the way `RuleChange::apply` does, for the fake backend. */
 function apply(rules: AppRulesSnapshot, change: RuleChange): AppRulesSnapshot {
   const gone = (rule: AppRule) => change.apps.some((app) => sameRule(app, rule)) || (change.remove ?? []).some((app) => sameRule(app, rule));
   const target = change.rule === "floatOnWorkspace" ? "float" : change.rule === "excludeFromManagement" ? "exclude" : null;
@@ -83,7 +82,6 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
         case "lastApp": return last;
         case "saveAppRule":
           if (fail) throw fail;
-          // Rule saves build on the page's newest revision, as setup saves do.
           expect(request.basedOn).toBe(snapshot.revision);
           changes.push(request.change);
           rules = apply(rules, request.change);
@@ -96,7 +94,6 @@ function backend({ float = [], exclude = [], pending = [], problem = null, probl
   return {
     calls, changes, edits, manages,
     fail: (error: string | null) => { fail = error; },
-    /** Someone edited tiling.toml outside Nimble. */
     external: (next: Partial<AppRulesSnapshot>) => {
       rules = { ...rules, ...next, revision: "outside" };
       snapshot = { ...snapshot, revision: "outside" };
@@ -216,7 +213,6 @@ describe("App rules", () => {
     const rule = await screen.findByRole("dialog", { name: "Rule for Rider" });
     fireEvent.click(within(rule).getByText("What each rule means"));
     expect(within(rule).getByText("Exclude from management takes priority over Float on its Workspace and saved Bench placements.")).toBeVisible();
-    // Add rule offers only Float and Exclude.
     expect(within(rule).getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["float", "exclude"]);
     expect(within(rule).getByRole("button", { name: "Add rule" })).toBeDisabled();
     expect(within(rule).getByText("Applies within a second. No window moves until management is on.")).toBeInTheDocument();
@@ -305,7 +301,6 @@ describe("App rules", () => {
     });
     expect(rows()).toHaveLength(2);
 
-    // Removing one ID keeps the rest of the app's rule.
     fireEvent.click(ruleButton("Grab-it"));
     fireEvent.click(screen.getByRole("button", { name: "Remove com.grabit.helper from Grab-it" }));
     await waitFor(() => expect(screen.queryByText("com.grabit.app · com.grabit.helper")).not.toBeInTheDocument());
@@ -340,7 +335,6 @@ describe("App rules", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/changed outside Nimble/)).toBeInTheDocument();
     expect(within(screen.getByRole("heading", { name: "App rules" }).parentElement!).getByText("Changes not saved.")).toBeVisible();
-    // The editor stays open with the choice, so nothing is lost.
     expect(screen.getByRole("radio", { name: /Exclude from management/ })).toBeChecked();
   });
 
@@ -423,7 +417,6 @@ describe("App rules", () => {
     fireEvent.click(ruleButton("Rider"));
     fireEvent.click(screen.getByRole("radio", { name: /Use Workspace layout/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
-    // Turning off the overlay at once waits for the rule save and the reload after it.
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     expect(await screen.findByText("No overlay app")).toBeInTheDocument();
     expect(fake.changes).toHaveLength(1);

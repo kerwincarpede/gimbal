@@ -6,21 +6,14 @@ import { HIGHLIGHT_STATE_EVENT, highlight } from "./api";
 import { normalise, type HighlightState } from "./highlight";
 import Mark, { Dim } from "./Mark";
 
-/** This overlay window's label, from its address; null in an older or test page. */
 function ownLabel(): string | null {
   return new URLSearchParams(window.location.search).get("label");
 }
 
-/** A state from the backend with its settings made safe to draw. */
 function usable(state: HighlightState): HighlightState {
   return { ...state, settings: normalise(state.settings) };
 }
 
-/**
- * One display's overlay window: draws the mark around the focused window
- * when it is on this display. The window is see-through and ignores the
- * pointer; the backend keeps it above the focused window.
- */
 export default function HighlightWindow() {
   const [platform, setPlatform] = useState<Platform>("macos");
   const [state, setState] = useState<HighlightState | null>(null);
@@ -43,7 +36,6 @@ export default function HighlightWindow() {
       .catch(() => {});
     const label = ownLabel();
     const stop = listen<HighlightState>(HIGHLIGHT_STATE_EVENT, (event) => {
-      // Every overlay hears every overlay's state: keep only this window's.
       if (label && event.payload.label && event.payload.label !== label) return;
       live = true;
       setState(usable(event.payload));
@@ -53,10 +45,7 @@ export default function HighlightWindow() {
     };
   }, []);
 
-  // A focused window on another display leaves no rect here: this display
-  // only dims, when the settings dim others.
   const on = !!state && state.visible && state.settings.enabled;
-  // The mark's own window on macOS: the mark fills it, wherever it is put.
   if (on && state.fill != null) {
     return (
       <div className="hl-surface">

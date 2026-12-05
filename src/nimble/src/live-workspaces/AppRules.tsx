@@ -28,7 +28,6 @@ import {
   type RuleRow,
 } from "./ruleModel";
 
-/** What a platform's rules match, for the line under the list. */
 const MATCHES: Record<Platform, string> = {
   macos: "Rules match this Mac’s bundle IDs or app names.",
   windows: "Rules match this PC’s programs or app IDs.",
@@ -39,12 +38,10 @@ function plural(count: number, one: string, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** The rule's IDs without the label, which the backend ignores anyway. */
 function bare(row: RuleRow) {
   return row.ids.map((id) => ({ ...id, label: undefined }));
 }
 
-/** Where a parked window of an excluded app stands, never claiming it free early. */
 function Pending({ releases, busy, onRetry, onRecover }: {
   releases: PendingExclusionRelease[];
   busy: boolean;
@@ -76,7 +73,6 @@ function Pending({ releases, busy, onRetry, onRecover }: {
   );
 }
 
-/** A row's rule, changed in place: three choices, its IDs, and Save. */
 function RuleEditor({ row, platform, busy, onSave, onClose }: {
   row: RuleRow;
   platform: Platform;
@@ -133,7 +129,6 @@ function RuleEditor({ row, platform, busy, onSave, onClose }: {
   );
 }
 
-/** The overlay app: one app that follows focus across Workspaces and displays. */
 function OverlayCard({ overlay, platform, apps, disabled, onChange }: {
   overlay: string;
   platform: Platform;
@@ -183,19 +178,16 @@ function OverlayText({ platform, onSet }: { platform: Platform; onSet: (app: str
   );
 }
 
-/** App rules: which apps float, which Nimble leaves alone, and the overlay app. */
 export default function AppRulesPanel({ state, platform, overlay, status, saveStatus, editable, busy, onOverlay, onRecover, onRetry, onCode }: {
   state: AppRulesState;
   platform: Platform;
   overlay: string;
   status: ManagementStatus;
   saveStatus: ReactNode;
-  /** Whether the Workspaces files can be saved, for the overlay app. */
   editable: boolean;
   busy: boolean;
   onOverlay: (app: string) => void;
   onRecover: () => void;
-  /** Tries a blocked release again now. */
   onRetry: () => void;
   onCode: () => void;
 }) {
@@ -206,7 +198,6 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  // The row whose rule button takes focus after a save or a close; empty means Add rule.
   const focusLabel = useRef<string | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const filterField = useRef<HTMLInputElement>(null);
@@ -214,12 +205,10 @@ export default function AppRulesPanel({ state, platform, overlay, status, saveSt
   const { rows, lookup } = useRuleNames(rules, platform, apps);
   const shown = filterRows(rows, text, filter);
   const releases = status.pendingExclusionReleases ?? rules?.pendingReleases ?? [];
-  // Releases no visible row shows, such as under a filter, still need a notice.
   const listed = new Set(shown.filter((row) => row.kind === "exclude").flatMap((row) => pendingFor(row, releases)));
   const unlisted = releases.filter((release) => !listed.has(release));
   const locked = !rules || !!rules.problem || saving;
 
-  // After a save, keep focus on the row's rule button, or on Add rule when the row is gone.
   useEffect(() => {
     const label = focusLabel.current;
     if (label === null || saving || adding) return;

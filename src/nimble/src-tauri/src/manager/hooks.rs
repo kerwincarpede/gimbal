@@ -1,9 +1,3 @@
-//! Runs the `[hooks]` commands from tiling.toml when the focused desk or
-//! window changes, and the shell commands bound to direct shortcuts.
-//!
-//! Every command runs off the manager loop. Each hook runs once at a time:
-//! changes while it runs collapse into one rerun with the latest values.
-
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -18,12 +12,9 @@ use crate::runtime::{
 };
 use crate::tiling::{WindowId, rules::HookConfig};
 
-/// How long a hook or command key may run, and how much output it keeps:
-/// the same bounds as a `{ run = "..." }` leader key.
 pub(super) const TIMEOUT_MS: u64 = 60_000;
 pub(super) const MAX_OUTPUT_BYTES: usize = 65_536;
 
-/// What the hooks report: the focused desk, and the focused window and its app.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Focus {
     pub desk: String,
@@ -32,7 +23,6 @@ pub(super) struct Focus {
     pub bundle_id: String,
 }
 
-/// A shell command with Nimble's usual bounds.
 pub(super) fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
     CommandSpec {
         mode: CommandMode::Shell {
@@ -45,32 +35,19 @@ pub(super) fn shell(script: &str, env: Vec<EnvVar>) -> CommandSpec {
     }
 }
 
-/// The `[hooks]` key that runs when the focused Workspace changes, as the
-/// Events screen names it.
 pub(super) const WORKSPACE_HOOK: &str = "workspaceChanged";
-/// The `[hooks]` key that runs when another window or app takes focus.
 pub(super) const FOCUS_HOOK: &str = "focusChanged";
 
-/// How a hook's last run ended, for the Events screen.
-///
-/// Mirrors `HookResult` in src/live-workspaces/api.ts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct HookResult {
-    /// When the run finished, in milliseconds since 1970.
     pub at: u64,
-    /// Whether the command exited with code 0.
     pub ok: bool,
-    /// The exit code, when the command exited with one.
     pub code: Option<i32>,
-    /// What went wrong: the first line of standard error, or why the
-    /// command did not finish.
     pub message: Option<String>,
 }
 
-/// The last result of each hook, kept while Nimble runs.
 static RESULTS: Mutex<BTreeMap<&'static str, HookResult>> = Mutex::new(BTreeMap::new());
-/// The focus and previous Workspace the hooks last saw, for Run now.
 static SEEN: Mutex<Option<(Focus, String)>> = Mutex::new(None);
 
 fn first_line(text: &str) -> Option<String> {
@@ -80,9 +57,6 @@ fn first_line(text: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Runs a command and reports a failure on standard error, the only place
-/// a background command's problem can go. A closed standard error is
-/// ignored rather than a reason to panic.
 fn run(spec: &CommandSpec) -> HookResult {
     let script = match &spec.mode {
         CommandMode::Shell { script } => script.as_str(),
@@ -143,7 +117,6 @@ fn run(spec: &CommandSpec) -> HookResult {
     }
 }
 
-/// Keeps `result` as the last run of `hook`.
 fn record(hook: &'static str, result: HookResult) {
     RESULTS
         .lock()
@@ -151,18 +124,10 @@ fn record(hook: &'static str, result: HookResult) {
         .insert(hook, result);
 }
 
-/// Each hook's last result, by its `[hooks]` key.
 pub(super) fn results() -> Value {
     serde_json::to_value(&*RESULTS.lock().unwrap_or_else(|e| e.into_inner())).unwrap_or(Value::Null)
 }
 
-/// Runs a hook's command once now, as the Events screen's Run now does,
-/// with the Workspace and app the hooks last saw, and keeps its result.
-///
-/// The run waits its turn in the hook's lane, so it never overlaps the
-/// hook's own runs. `saved` means the command was just saved: if the
-/// manager has already started it for that save, Run now reports that run
-/// instead of running it twice.
 pub(super) fn run_now(hook: &str, script: Option<&str>, saved: bool) -> Result<HookResult, String> {
     let (hook, lane) = LIVE
         .iter()
@@ -185,7 +150,6 @@ pub(super) fn run_now(hook: &str, script: Option<&str>, saved: bool) -> Result<H
         .ok_or_else(|| "The command didn't report how it ended.".into())
 }
 
-/// `script` with the variables of the focus the hooks last saw.
 fn seen_spec(script: &str) -> CommandSpec {
     let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let env = seen.map_or_else(
@@ -195,19 +159,15 @@ fn seen_spec(script: &str) -> CommandSpec {
     shell(script, env)
 }
 
-/// How long Run now waits: a run under way, then its own, each bounded.
 const LANE_WAIT: std::time::Duration = std::time::Duration::from_millis(2 * TIMEOUT_MS + 5_000);
-/// How recent a run of the same command must be for Run now to report it.
 const JUST_SAVED: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Runs a command key's shell command off the manager loop.
 pub(super) fn run_detached(script: String) {
     std::thread::spawn(move || {
         run(&shell(&script, Vec::new()));
     });
 }
 
-/// The variables a hook runs with.
 fn variables(focus: &Focus, previous: &str) -> Vec<EnvVar> {
     [
         ("NIMBLE_FOCUSED_DESK", focus.desk.as_str()),
@@ -231,20 +191,15 @@ fn default_runner() -> Runner {
     Arc::new(|hook, spec| record(hook, run(spec)))
 }
 
-/// The lanes of the running app's hooks, shared with Run now.
 static LIVE: std::sync::LazyLock<[Lane; 2]> =
     std::sync::LazyLock::new(|| [Lane::new(WORKSPACE_HOOK), Lane::new(FOCUS_HOOK)]);
 
-/// One hook: whether a run is under way, the run to start after it, and
-/// numbered tickets so a caller can wait for the run that covers its own.
 #[derive(Default)]
 struct Slot {
     busy: bool,
     next: Option<(CommandSpec, u64)>,
-    /// The last ticket handed out, and the last one whose run finished.
     issued: u64,
     finished: u64,
-    /// The last command queued, its ticket and when.
     last: Option<(CommandSpec, u64, std::time::Instant)>,
 }
 
@@ -260,14 +215,11 @@ impl Lane {
         self.0.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Queues `spec` and returns its ticket.
     fn trigger(&self, spec: CommandSpec, runner: &Runner) -> u64 {
         let mut slot = self.slot();
         self.queue(&mut slot, spec, runner)
     }
 
-    /// Queues `spec` unless it is the command last queued, as when Run now
-    /// already ran a command that was just saved.
     fn trigger_new(&self, spec: CommandSpec, runner: &Runner) {
         let mut slot = self.slot();
         if slot.last.as_ref().is_none_or(|(last, _, _)| *last != spec) {
@@ -275,8 +227,6 @@ impl Lane {
         }
     }
 
-    /// Queues `spec` for Run now, or, for a command just `saved` that the
-    /// lane queued moments ago, returns that run's ticket.
     fn run_now(&self, spec: CommandSpec, runner: &Runner, saved: bool) -> u64 {
         let mut slot = self.slot();
         if saved
@@ -289,7 +239,6 @@ impl Lane {
         self.queue(&mut slot, spec, runner)
     }
 
-    /// Waits until the run covering `ticket` has finished.
     fn wait(&self, ticket: u64, timeout: std::time::Duration) -> bool {
         let slot = self.slot();
         let (slot, _) = self
@@ -311,8 +260,6 @@ impl Lane {
         slot.busy = true;
         let lane = self.clone();
         let runner = runner.clone();
-        // Only this worker, with the lock held and nothing queued, frees the
-        // lane, so two runs of one hook never overlap.
         std::thread::spawn(move || {
             loop {
                 let (spec, ticket) = {
@@ -325,7 +272,6 @@ impl Lane {
                         }
                     }
                 };
-                // A run that panics must not strand the lane or a queued run.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     runner(lane.1, &spec);
                 }));
@@ -337,15 +283,9 @@ impl Lane {
     }
 }
 
-/// What the manager reports to the hooks on each loop turn.
 pub(super) enum Sample {
-    /// Window management is off: unsupported, disabled or quitting.
     Off,
-    /// Another owner holds placement for now, such as a bench launch, a
-    /// conflicting window manager or missing permission. The hooks keep
-    /// what they know and catch up when management resumes.
     Yielded,
-    /// Nimble manages windows, with this focus.
     Focused(Focus),
 }
 
@@ -359,11 +299,8 @@ impl Sample {
     }
 }
 
-/// Tracks focus between manager loop turns and runs the hooks that changed.
 pub(super) struct Hooks {
     last: Option<Focus>,
-    /// The hook commands the last focus ran with, so a hook added or changed
-    /// later runs for the focus already seen.
     config: HookConfig,
     previous_desk: String,
     desk: Lane,
@@ -394,8 +331,6 @@ impl Hooks {
         }
     }
 
-    /// Passes a manager sample on: a yield changes nothing, so a bench
-    /// launch neither reruns the hooks nor forgets the previous desk.
     pub fn sample(&mut self, sample: Sample, config: &HookConfig) {
         match sample {
             Sample::Off => self.observe(None, config),
@@ -404,11 +339,6 @@ impl Hooks {
         }
     }
 
-    /// Compares `focus` with the last one seen and runs each hook whose
-    /// value changed. The first focus after management starts runs both, so
-    /// a status bar shows the state it starts in, and a hook added or
-    /// changed runs for the current focus. `None` means Nimble is not
-    /// managing windows, and forgets the focus and the previous desk.
     fn observe(&mut self, focus: Option<Focus>, config: &HookConfig) {
         let Some(focus) = focus else {
             self.last = None;
@@ -437,8 +367,6 @@ impl Hooks {
                 .filter(|script| !script.trim().is_empty())
                 .map(|script| shell(script, env()))
         };
-        // An edited command runs for the focus already seen, unless Run now
-        // has just run it.
         if let Some(spec) = hook(&config.desk_changed) {
             if desk_changed {
                 self.desk.trigger(spec, &self.runner);
@@ -493,7 +421,6 @@ mod tests {
         }
     }
 
-    /// Hooks whose runs are recorded and finish at once.
     fn recorded() -> (Hooks, mpsc::Receiver<CommandSpec>) {
         let (tx, rx) = mpsc::channel();
         let tx = Mutex::new(tx);
@@ -530,11 +457,9 @@ mod tests {
         assert_eq!(runs[1].timeout_ms, TIMEOUT_MS);
         hooks.observe(focus("1", 10, "Editor"), &config());
         idle(&rx);
-        // Another window on the same desk changes focus only.
         hooks.observe(focus("1", 11, "Editor"), &config());
         assert_eq!(script(&next(&rx)), "focus");
         idle(&rx);
-        // An empty desk changes both, and names the desk it came from.
         hooks.observe(
             Some(Focus {
                 desk: "2".into(),
@@ -567,8 +492,6 @@ mod tests {
         assert_eq!(env(&next(&rx), "NIMBLE_PREVIOUS_DESK"), "1");
         hooks.observe(None, &only_desk);
         idle(&rx);
-        // Management starting again reports the desk again, with no stale
-        // previous desk.
         hooks.observe(focus("1", 10, "Editor"), &only_desk);
         let run = next(&rx);
         assert_eq!(script(&run), "desk");
@@ -580,7 +503,6 @@ mod tests {
     #[test]
     fn a_hook_added_or_changed_later_runs_for_the_current_focus() {
         let (mut hooks, rx) = recorded();
-        // Management starts before the settings with the hooks are read.
         hooks.observe(focus("1", 10, "Editor"), &HookConfig::default());
         idle(&rx);
         hooks.observe(focus("1", 10, "Editor"), &config());
@@ -624,7 +546,6 @@ mod tests {
         hooks.observe(focus("2", 1, "A"), &desk_only());
         release.send(()).unwrap();
         assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "2");
-        // And the lane is free for the next change.
         hooks.observe(focus("3", 1, "A"), &desk_only());
         assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "3");
     }
@@ -665,11 +586,9 @@ mod tests {
         next(&rx);
         hooks.sample(Sample::Focused(focus("2", 10, "A").unwrap()), &desk_only());
         next(&rx);
-        // A bench launch yields placement, then management resumes.
         hooks.sample(Sample::Yielded, &desk_only());
         hooks.sample(Sample::Focused(focus("2", 10, "A").unwrap()), &desk_only());
         idle(&rx);
-        // A bench that changed desk reports the real previous desk.
         hooks.sample(Sample::Yielded, &desk_only());
         hooks.sample(Sample::Focused(focus("3", 10, "A").unwrap()), &desk_only());
         assert_eq!(env(&next(&rx), "NIMBLE_PREVIOUS_DESK"), "2");
@@ -697,7 +616,6 @@ mod tests {
         for desk in ["2", "3", "4"] {
             hooks.observe(focus(desk, 1, "A"), &desk_only);
         }
-        // The first run is still going, so nothing else has started.
         idle(&starts);
         release.send(()).unwrap();
         let rerun = next(&starts);
@@ -705,7 +623,6 @@ mod tests {
         assert_eq!(env(&rerun, "NIMBLE_PREVIOUS_DESK"), "3");
         release.send(()).unwrap();
         idle(&starts);
-        // Once idle, the next change starts a new run.
         hooks.observe(focus("5", 1, "A"), &desk_only);
         assert_eq!(env(&next(&starts), "NIMBLE_FOCUSED_DESK"), "5");
         release.send(()).unwrap();
@@ -749,7 +666,6 @@ mod tests {
         next(&rx);
         next(&rx);
         let env = || variables(seen.as_ref().unwrap(), "");
-        // Run now first: the manager then sees the edit and doesn't rerun it.
         let ticket = hooks.desk.run_now(shell("bar", env()), &hooks.runner, true);
         assert_eq!(script(&next(&rx)), "bar");
         assert!(hooks.desk.wait(ticket, Duration::from_secs(5)));
@@ -759,7 +675,6 @@ mod tests {
         };
         hooks.observe(seen.clone(), &edited);
         idle(&rx);
-        // The edit first: Run now reports the run the edit started.
         let again = HookConfig {
             desk_changed: Some("baz".into()),
             ..config()
@@ -769,7 +684,6 @@ mod tests {
         let ticket = hooks.desk.run_now(shell("baz", env()), &hooks.runner, true);
         assert!(hooks.desk.wait(ticket, Duration::from_secs(5)));
         idle(&rx);
-        // Without a save, Run now always runs.
         hooks
             .desk
             .run_now(shell("baz", env()), &hooks.runner, false);

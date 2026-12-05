@@ -34,7 +34,6 @@ const SECTIONS: { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "about", label: "About", icon: "info" },
 ];
 
-/** Where Nimble lives online. Shown to copy, never opened from here. */
 const LINKS = [
   { label: "Documentation", text: "Guides for Benches, Workspaces, Leader Cuts and the Hyper key.", url: "https://kerwincarpede.github.io/nimble/" },
   { label: "Source code", text: "Nimble's code, issues and discussions on GitHub.", url: "https://github.com/kerwincarpede/nimble" },
@@ -45,13 +44,10 @@ interface Props {
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   onClose: () => void;
-  /** This copy's version and channel, and what checking for updates found. */
   updates: Updates;
-  /** The text size on this computer. */
   textSize: TextSize;
 }
 
-/** Nimble’s settings, with host-specific sections where needed. */
 export default function Settings({ section, onSection, onClose, updates, textSize }: Props) {
   const [version, setVersion] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Permissions | null>(null);
@@ -92,22 +88,15 @@ export default function Settings({ section, onSection, onClose, updates, textSiz
   );
 }
 
-/**
- * The text size slider. It shows the value while dragging but saves only on
- * release, so the window does not rescale under the pointer mid-drag.
- */
 function TextSizeRow({ textSize }: { textSize: TextSize }) {
   const { platform } = useHost();
   const value = textSize.scale;
-  // What is being dragged, tied to the saved value it started from: once a
-  // new value is saved (or comes from the keys) the slider shows that.
   const [dragging, setDragging] = useState<{ from: number; to: number } | null>(null);
   const draft = dragging && dragging.from === value ? dragging.to : value;
   const commit = () => {
     if (draft === value) return;
     const attempt = { from: value, to: draft };
     void textSize.set(draft).then((saved) => {
-      // Shows the saved value again, unless another drag has started since.
       if (saved) return;
       setDragging((current) => (current?.from === attempt.from && current.to === attempt.to ? null : current));
     });
@@ -149,7 +138,6 @@ const THEMES: { value: Theme; label: string; icon: IconName; text: string }[] = 
   { value: "dark", label: "Dark", icon: "moon", text: "Always dark." },
 ];
 
-/** Light, Dark or Auto, saved on this computer and shown in every window at once. */
 function ThemeRow() {
   const [theme, setChoice] = useState<Theme | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -161,7 +149,6 @@ function ThemeRow() {
     const before = theme;
     setChoice(next);
     setMessage(null);
-    // Shown here at once; the backend tells the other windows.
     showTheme(next);
     setTheme(next).catch((e: unknown) => {
       setChoice(before);
@@ -387,7 +374,6 @@ function Configuration() {
   const { platform } = useHost();
   const { dirty: leadersDirty } = useLeaders();
   const { save: workspaceSave } = useWorkspaces();
-  // Drafts must settle before a file is replaced.
   const dirty = leadersDirty || !workspacesSettled(workspaceSave);
   const toast = useToast();
   const [folder, setFolder] = useState<string | null>(null);
@@ -408,7 +394,6 @@ function Configuration() {
   ]), [listFiles]);
   useEffect(() => {
     load().catch((e: unknown) => setMessage(String(e)));
-    // Any change, from Nimble or outside it, moves the revision imports use.
     const stop = listen(CONFIG_CHANGED_EVENT, () => void load().catch((e: unknown) => setMessage(String(e))));
     return () => void stop.then((unlisten) => unlisten()).catch(() => {});
   }, [load]);
@@ -587,14 +572,12 @@ function UpdatesSection({ updates }: { updates: Updates }) {
   );
 }
 
-/** Which system this copy runs on, as people call it. */
 function systemName(platform: string, wayland: boolean): string {
   if (platform === "macos") return "macOS";
   if (platform === "windows") return "Windows";
   return wayland ? "Linux · Wayland" : "Linux · X11";
 }
 
-/** About: the logo, this copy's version and system, where Nimble lives online, and what it never sends. */
 function About({ version, updates, onUpdates }: { version: string | null; updates: Updates; onUpdates: () => void }) {
   const { platform, wayland } = useHost();
   const toast = useToast();

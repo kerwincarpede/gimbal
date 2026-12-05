@@ -19,7 +19,6 @@ interface Props {
   empty?: string;
 }
 
-/** The things a bench opens, in launch order, reordered by drag or the arrow keys. */
 export default function Items({ items, health, onChange, onRemove, rerunOnSwitch, onToggleRerun, empty }: Props) {
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());

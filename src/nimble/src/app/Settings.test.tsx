@@ -196,7 +196,6 @@ describe("Settings", () => {
     backend();
     const { onClose } = settings();
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    // The version is under About, not in the header.
     expect(dialog.querySelector(".eyebrow")).toBeNull();
     expect(within(nav()).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("heading", { name: "General" })).toBeInTheDocument();
@@ -689,7 +688,6 @@ describe("Settings › Appearance", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
     expect(document.documentElement.dataset.theme).toBeUndefined();
     expect(screen.getByText("Follows your computer's light or dark setting.")).toBeInTheDocument();
-    // Choosing the current theme again saves nothing.
     const saves = calls.filter((call) => call.cmd === "set_theme").length;
     fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
     expect(calls.filter((call) => call.cmd === "set_theme")).toHaveLength(saves);
@@ -728,7 +726,6 @@ describe("Settings › Appearance", () => {
       fireEvent.keyUp(slider);
       expect(textSize.set).toHaveBeenCalledWith(90);
       await waitFor(() => expect(slider).toHaveValue("110"));
-      // Letting go without a change saves nothing.
       fireEvent.blur(slider);
       expect(textSize.set).toHaveBeenCalledOnce();
       expect(screen.getByText(/Ctrl \+, Ctrl - and Ctrl 0/)).toBeInTheDocument();

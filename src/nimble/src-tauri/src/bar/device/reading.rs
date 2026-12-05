@@ -16,7 +16,6 @@ pub(super) enum Refresh {
     Audio,
 }
 
-/// Visibility of the three summaries on a display, independent of its open detail.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::bar) struct Interests {
     pub clock: bool,
@@ -79,7 +78,6 @@ impl Changes {
     }
 
     pub fn affects(&self, interests: Interests, panel_open: bool) -> bool {
-        // The cup is independent of which device widgets are configured.
         self.display_awake
             || (panel_open && self.any())
             || (interests.clock && self.clock)
@@ -100,7 +98,6 @@ fn volume_summary(audio: Option<&Audio>) -> (Option<u8>, bool) {
 }
 
 impl Snapshot {
-    /// Advance the revision only when something a bar or panel could show changed.
     pub(super) fn refresh(&mut self, reader: &impl Reader, change: Refresh) -> Changes {
         let mut next = self.sample.clone();
         if matches!(change, Refresh::All | Refresh::Clock) {
@@ -116,8 +113,6 @@ impl Snapshot {
             clock: self.sample.clock.as_ref().map(clock_summary)
                 != next.clock.as_ref().map(clock_summary),
             battery: self.sample.battery != next.battery,
-            // The initial device sample mounts the unavailable-volume trigger too,
-            // even if an assertion already advanced the revision.
             volume: (self.sample.clock.is_none() && next.clock.is_some())
                 || volume_summary(self.sample.audio.as_ref())
                     != volume_summary(next.audio.as_ref()),
@@ -131,7 +126,6 @@ impl Snapshot {
         changes
     }
 
-    /// Publish a change to display awake without sampling the other sources.
     pub(super) fn set_display_awake(&mut self, awake: Option<DisplayAwake>) -> Changes {
         if self.sample.display_awake == awake {
             return Changes::default();
@@ -142,7 +136,6 @@ impl Snapshot {
     }
 }
 
-/// Interprets IOPS's signed estimates, which use negative values for no estimate.
 pub(super) fn power_status(
     on_ac: bool,
     charging: bool,
@@ -190,7 +183,6 @@ impl std::fmt::Display for DeviceError {
     }
 }
 
-/// Prevents a queued command from being redirected to another output.
 pub(super) fn require_output(current: u32, expected: u32) -> Result<(), DeviceError> {
     if current == expected {
         Ok(())
@@ -199,7 +191,6 @@ pub(super) fn require_output(current: u32, expected: u32) -> Result<(), DeviceEr
     }
 }
 
-/// Validates IPC input before writing the native volume scalar.
 pub(super) fn set_volume(reader: &impl Reader, percent: u8) -> Result<(), DeviceError> {
     if percent > 100 {
         return Err(DeviceError::InvalidVolume);

@@ -134,7 +134,6 @@ describe("HyperDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("macOS did not apply the Hyper key remap.");
     expect(screen.getByLabelText("Hyper Key")).toHaveValue("capsLock");
     expect(onClose).not.toHaveBeenCalled();
-    // The backend already saved the choice.
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onClose).toHaveBeenCalled();
   });

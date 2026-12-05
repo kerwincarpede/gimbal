@@ -111,7 +111,6 @@ describe("Keys", () => {
     expect(screen.getByRole("button", { name: /^Show or hide Nimble: ⌥`\. Press/ })).toBeVisible();
     expect(await screen.findByRole("button", { name: "Switch to Mail: ⌥3. Press to record a new key." })).toBeVisible();
 
-    // Record a new key for Web, then reload the page from what was saved.
     fireEvent.click(key("Switch to Web"));
     fireEvent.keyDown(key("Switch to Web"), { key: "Alt", code: "AltLeft", altKey: true });
     expect(key("Switch to Web")).toHaveTextContent("⌥…");
@@ -135,7 +134,6 @@ describe("Keys", () => {
     const code = key("Switch to Code");
     const recordKeys = () => calls.filter((call) => JSON.stringify(call.payload).includes("recordKeys")).map((call) => JSON.stringify(call.payload).includes('"recording":true'));
     fireEvent.click(code);
-    // Nimble's own keys let go while a cell records, and come back after.
     expect(recordKeys()).toEqual([true]);
     fireEvent.keyDown(code, { key: "j", code: "KeyJ", altKey: true });
     expect(screen.getByText("⌥J already focuses the window to the left.")).toBeVisible();
@@ -156,7 +154,6 @@ describe("Keys", () => {
     fireEvent.click(web);
     fireEvent.keyDown(web, { key: " ", code: "Space", ctrlKey: true, altKey: true });
     expect(screen.getByText(/The Main Leader Cut opens with this key/)).toBeVisible();
-    // Escape cancels and Backspace on a cell clears it.
     fireEvent.click(web);
     fireEvent.keyDown(web, { key: "Escape", code: "Escape" });
     expect(saves).toHaveLength(1);
@@ -175,7 +172,6 @@ describe("Keys", () => {
       const web = key("Switch to Web");
       fireEvent.click(web);
       act(() => vi.advanceTimersByTime(10_000));
-      // A held modifier keeps it listening, and keeps Nimble's keys released.
       fireEvent.keyDown(web, { key: "Alt", code: "AltLeft", altKey: true });
       expect(recordKeys()).toEqual([true, true]);
       act(() => vi.advanceTimersByTime(10_000));
@@ -245,7 +241,6 @@ describe("Keys", () => {
     expect(saves[0].shortcuts?.direct).toEqual({ "Alt+Y": "focus left" });
     expect(await screen.findByRole("button", { name: "Focus left: ⌥Y. Press to record a new key." })).toBeVisible();
 
-    // A click elsewhere stops listening without saving.
     fireEvent.click(key("Tiles or Accordion"));
     fireEvent.pointerDown(document.body);
     expect(key("Tiles or Accordion")).toHaveTextContent("—");
@@ -295,7 +290,6 @@ describe("Spacing", () => {
     expect(saves[3].displays?.[1]).toEqual({ name: "HISENSE", outer: { top: 50 } });
     expect(await screen.findByRole("img", { name: /HISENSE with gaps: 8 side by side, 12 stacked, 50 top/ })).toBeVisible();
 
-    // Emptying a value goes back to inheriting it, saving only what is set.
     const cleared = screen.getByLabelText("HISENSE Top");
     fireEvent.change(cleared, { target: { value: "" } });
     fireEvent.blur(cleared);
@@ -304,7 +298,6 @@ describe("Spacing", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove SAMSUNG spacing" }));
     await waitFor(() => expect(saves).toHaveLength(6));
     expect(saves[5].displays).toEqual([{ name: "HISENSE" }]);
-    // Turning a display's own spacing off goes back to the shared values.
     fireEvent.click(screen.getByRole("switch", { name: "Own spacing for HISENSE" }));
     await waitFor(() => expect(saves).toHaveLength(7));
     expect(saves[6].displays).toEqual([]);
@@ -347,7 +340,6 @@ describe("Spacing", () => {
     }
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].outer).toEqual({ top: 40, bottom: 16, left: 18, right: 16 });
-    // Leaving the field afterwards doesn't save it again.
     fireEvent.blur(screen.getByLabelText("Left"));
     expect(saves).toHaveLength(1);
   });
@@ -439,14 +431,12 @@ describe("Events", () => {
       deskChanged: "sketchybar --trigger nimble FOCUSED=\"$NIMBLE_FOCUSED_WORKSPACE\"",
     });
 
-    // Leaving the field and pressing Run now saves once, then runs.
     const fix = focus.getByRole("textbox", { name: "Command" });
     fireEvent.change(fix, { target: { value: "sketchybar --trigger front_app_switched" } });
     fireEvent.blur(fix);
     fireEvent.click(focus.getByRole("button", { name: "Run now" }));
     await waitFor(() => expect(hookRuns).toHaveBeenCalledTimes(1));
     expect(saves).toHaveLength(2);
-    // The save already ran it, so the manager reports that run.
     expect(calls.find((call) => JSON.stringify(call.payload).includes("runHook"))?.payload).toMatchObject({ request: { hook: "focusChanged", saved: true } });
     expect(saves[1].hooks?.focusChanged).toBe("sketchybar --trigger front_app_switched");
 
@@ -454,7 +444,6 @@ describe("Events", () => {
     await waitFor(() => expect(saves).toHaveLength(3));
     expect(saves[2].hooks).toEqual({ focusChanged: "sketchybar --trigger front_app_switched" });
 
-    // Each Workspace's own actions are a click away.
     const actions = within(screen.getByRole("region", { name: "Workspace actions" }));
     expect(actions.getAllByText("· No actions")).toHaveLength(3);
     fireEvent.click(actions.getByRole("button", { name: "Mail" }));

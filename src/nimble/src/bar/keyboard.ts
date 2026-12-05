@@ -1,7 +1,3 @@
-/**
- * Where keyboard focus goes from the slot at `index` among `count` slots, or
- * null when the key does nothing. Focus wraps at both ends.
- */
 export function moveFocus(index: number, count: number, key: string, shift = false): number | null {
   if (count <= 0) return null;
   const forward = key === "ArrowRight" || key === "ArrowDown" || (key === "Tab" && !shift);
@@ -13,11 +9,6 @@ export function moveFocus(index: number, count: number, key: string, shift = fal
   return null;
 }
 
-/**
- * Whether a key steps out past the end of the stops: forwards from the last
- * stop or backwards from the first. Home, End and a key with nothing focused
- * stay inside. With no stops, any step leaves.
- */
 export function stepsOut(index: number, count: number, key: string, shift = false): "first" | "last" | null {
   const forward = key === "ArrowRight" || key === "ArrowDown" || (key === "Tab" && !shift);
   const backward = key === "ArrowLeft" || key === "ArrowUp" || (key === "Tab" && shift);

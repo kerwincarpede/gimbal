@@ -1,5 +1,3 @@
-//! Per-login placement ownership and the versioned local command interface.
-
 #[cfg(unix)]
 mod command_log;
 pub(crate) mod desk_config;
@@ -9,30 +7,20 @@ pub(crate) mod editor;
 
 pub use crate::tiling::rules::{PendingExclusionRelease, ReleaseState};
 
-/// The setting in settings.toml naming the display each desk prefers, by
-/// desk name.
 pub const DESK_DISPLAYS: &str = "deskDisplays";
 
-/// Why Workspace commands wait while an edit can be neither finished nor undone.
 #[cfg(unix)]
 const EDIT_PENDING: &str = "Nimble couldn't finish or undo a Workspace edit. Check that your Nimble folder can be written, then try again.";
-/// How long Nimble's keys stay released for the app's key recorder.
 #[cfg(unix)]
 const RECORD_KEYS_FOR: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Why nothing is placed while no usable tiling settings have been read.
 #[cfg(unix)]
 const TILING_UNREAD: &str =
     "Nimble won't place windows until tiling.toml is fixed, so no excluded app is moved.";
 
-/// How long a blocked release of an excluded app's parked windows waits
-/// before trying again on its own. A rule or display change, or **Try
-/// again**, retries at once.
 #[cfg(unix)]
 const RELEASE_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What a blocked release saw, so it is retried only when that changes, when
-/// asked, or after `RELEASE_RETRY`.
 #[cfg(unix)]
 #[derive(Clone, PartialEq)]
 struct BlockedRelease {
@@ -41,8 +29,6 @@ struct BlockedRelease {
     retry_at: std::time::Instant,
 }
 
-/// Parked windows of excluded apps still waiting to return to view before
-/// Nimble releases ownership of them.
 pub(crate) fn pending_exclusion_releases() -> Vec<PendingExclusionRelease> {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
@@ -56,8 +42,6 @@ pub(crate) fn pending_exclusion_releases() -> Vec<PendingExclusionRelease> {
     Vec::new()
 }
 
-/// Asks the manager to read the app rules again now, so a rule changed in
-/// the app applies within a second instead of at the next sample.
 pub(crate) fn rules_changed() {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
@@ -65,16 +49,13 @@ pub(crate) fn rules_changed() {
     }
 }
 
-/// The JSON Schema of the `desks` namespace, the same on every system.
 pub fn desks_schema() -> schemars::Schema {
     schemars::schema_for!(desk_config::Config)
 }
 
-/// Whether `value` is a readable `desks` namespace.
 pub fn check_desks(value: &serde_json::Value) -> Result<(), String> {
     desk_config::Config::parse(Some(value)).map(|_| ())
 }
-/// The configured workspace names in the order they appear in tiling.toml.
 pub(crate) fn desk_names(value: Option<&serde_json::Value>) -> Result<Vec<String>, String> {
     Ok(desk_config::Config::parse(value)?
         .named
@@ -132,11 +113,8 @@ struct State {
     focused_window_app: Option<FocusedWindowApp>,
     requested: bool,
     quitting: bool,
-    /// Tiling holds still while ownership is kept.
     paused: bool,
     tiling_config: crate::tiling::TilingConfig,
-    /// No usable tiling settings have been read yet, so which apps are
-    /// excluded is unknown and nothing is placed.
     tiling_unread: bool,
     desks: desks::Desks,
     actions: actions::Tracker,
@@ -145,7 +123,6 @@ struct State {
     isolation: Isolation,
     isolation_reason: Option<String>,
     isolation_visibility: Option<String>,
-    /// Displays skipped or hiding with a sliver, from the last admission.
     isolation_note: Option<String>,
     observed_topology: Option<Topology>,
     isolation_recovery_error: Option<String>,
@@ -158,8 +135,6 @@ struct State {
     shortcut_error: Option<String>,
     key_registration: command_log::Code,
     key_action_error: Option<String>,
-    /// While a key is being recorded in the app, Nimble's keys stay released
-    /// until then so the chord reaches the recorder.
     keys_held_until: Option<std::time::Instant>,
     recipes: usize,
     #[cfg(test)]
@@ -185,12 +160,10 @@ impl State {
         }
     }
 
-    /// Whether mandatory journal recovery or a blocked excluded-app release is pending.
     fn recovery_pending(&self) -> bool {
         self.isolation.needs_recovery() || !self.pending_exclusion_releases.is_empty()
     }
 
-    /// Whether windows should be tiled this tick.
     fn tiling(&self) -> bool {
         self.ownership() == "manager"
             && !self.paused
@@ -199,14 +172,10 @@ impl State {
             && !self.recovery_pending()
     }
 
-    /// Whether Nimble's keys should be registered at `now`.
     fn keys_active(&self, now: std::time::Instant) -> bool {
         self.tiling() && self.keys_held_until.is_none_or(|until| now >= until)
     }
 
-    /// Which of Nimble's keys should be registered at `now`: none while a
-    /// key is recorded, and only the keys that show Nimble while it manages
-    /// no windows.
     #[cfg(unix)]
     fn key_scope(&self, now: std::time::Instant) -> shortcuts::Scope {
         if self.keys_held_until.is_some_and(|until| now < until) {
@@ -243,8 +212,6 @@ impl State {
             "workspaceMode":mode,"workspaceFallbackReason":self.isolation_reason,
             "focusedApp":env.focused,"deskError":self.desk_error,"workspaceError":self.desk_error,
             "desks":workspaces,"workspaces":workspaces,"displays":env.displays});
-        // macOS can keep focus on the previous desk's window after an empty
-        // desk is selected. Only suppress a window Nimble can identify.
         let app = self.focused_window_app.as_ref().filter(|app| {
             self.ownership() != "manager"
                 || !app.window.is_some_and(|id| {
@@ -275,7 +242,6 @@ struct Manager {
     read_desks: Box<dyn Fn() -> Result<desks::Config, String> + Send + Sync>,
     read_tiling: Option<TilingReader>,
     last_good_tiling: Option<TilingReader>,
-    /// Whether tiling.toml has been read successfully this session.
     tiling_read: std::sync::atomic::AtomicBool,
     run_bench: BenchRunner,
     events: std::sync::OnceLock<std::sync::mpsc::Sender<Event>>,
@@ -287,7 +253,6 @@ struct Manager {
     command_log: Option<command_log::Log>,
 }
 
-/// The admission note and the visibility reason, together when both exist.
 #[cfg(unix)]
 fn join_reasons(note: &Option<String>, visibility: &Option<String>) -> Option<String> {
     match (note, visibility) {
@@ -376,9 +341,6 @@ impl Manager {
         }
     }
 
-    /// Starts the Workspace action runner. `run_action_bench` switches to a
-    /// Bench and calls its `FnOnce` once that switch has really finished, even
-    /// after it stops waiting, so the switch it causes runs no actions.
     fn init_action_runner(
         self: &std::sync::Arc<Self>,
         run_action_bench: impl Fn(&str, ActionBenchDone) -> Result<(), String> + Send + Sync + 'static,
@@ -424,8 +386,6 @@ impl Manager {
         self.state.lock().unwrap().actions.settle_at()
     }
 
-    /// Hands a settled switch's actions to the runner, or stops them once
-    /// management is no longer tiling.
     fn poll_actions(&self, now: std::time::Instant) {
         let Some(runner) = self.action_runner.get() else {
             return;
@@ -440,8 +400,6 @@ impl Manager {
         }
         if let Some((from, to)) = state.actions.take_ready(now, active) {
             let batch = actions::ActionBatch::build(&state.desks.config.named, from, to);
-            // Held with the state lock, so the worker can't end the batch
-            // before the tracker hears it started.
             if runner.enqueue(batch) {
                 state.actions.begin_batch();
             }
@@ -456,7 +414,6 @@ impl Manager {
         self
     }
 
-    /// Sets where a broken tiling.toml's last good copy comes from.
     fn with_last_good_tiling(
         mut self,
         last_good: impl Fn() -> Result<crate::tiling::TilingConfig, String> + Send + Sync + 'static,
@@ -465,9 +422,6 @@ impl Manager {
         self
     }
 
-    /// Reads tiling.toml. A broken file falls back to its last good copy
-    /// only until the file has been read once this session; after that the
-    /// read fails, so callers keep the newer rules they already hold.
     fn read_tiling(&self) -> Option<Result<crate::tiling::TilingConfig, String>> {
         let read = self.read_tiling.as_ref()?;
         Some(
@@ -482,7 +436,6 @@ impl Manager {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The last good copy of tiling.toml, while nothing newer has been read.
     fn last_good_tiling(&self) -> Option<crate::tiling::TilingConfig> {
         if self.tiling_read.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
@@ -498,8 +451,6 @@ impl Manager {
         self
     }
 
-    /// Rereads the app rules so a command never acts on an older copy.
-    /// Returns whether usable rules are loaded.
     fn reread_tiling(&self, state: &mut State) -> bool {
         if let Some(Ok(tiling)) = self.read_tiling() {
             state.tiling_config = tiling;
@@ -508,8 +459,6 @@ impl Manager {
         !state.tiling_unread
     }
 
-    /// Tries a blocked release of excluded apps' parked windows again now,
-    /// for **Try again** in App rules. Still blocked comes back as an error.
     fn retry_exclusion_release(&self) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         self.reread_tiling(&mut state);
@@ -544,8 +493,6 @@ impl Manager {
         }
     }
 
-    /// Each display's tiling area under `config`, where Nimble's main window
-    /// is kept when it is shown.
     #[cfg(any(test, target_os = "macos"))]
     fn main_window_areas(
         &self,
@@ -673,8 +620,6 @@ impl Manager {
         Ok(())
     }
 
-    /// Releases Nimble's keys while the app records one, for at most
-    /// `RECORD_KEYS_FOR` in case the app never says it stopped.
     fn record_keys(&self, recording: bool) {
         self.state.lock().unwrap().keys_held_until =
             recording.then(|| std::time::Instant::now() + RECORD_KEYS_FOR);
@@ -705,8 +650,6 @@ impl Manager {
         Self::check_isolation(state, &mut self.tiler.lock().unwrap(), &screens);
     }
 
-    /// Brings back parked windows belonging to newly excluded apps before
-    /// releasing ownership of them. Unrelated parked windows stay parked.
     fn release_excluded_parked(
         state: &mut State,
         tiler: &mut Tiler,
@@ -720,14 +663,11 @@ impl Manager {
         if excluded_pending.is_empty() {
             state.blocked_release = None;
             if !state.pending_exclusion_releases.is_empty() && !state.isolation.needs_recovery() {
-                // The rule was removed while a release was blocked.
                 state.isolation_recovery_error = None;
             }
             state.pending_exclusion_releases.clear();
             return Ok(());
         }
-        // A blocked release waits for a change, Try again or the back-off
-        // instead of pulling at the window every tick.
         let seen = (
             state.tiling_config.exclude.clone(),
             state.observation.displays.clone(),
@@ -742,8 +682,6 @@ impl Manager {
                 .clone()
                 .unwrap_or_else(|| "Some excluded windows are still parked.".into()));
         }
-        // Callers only release while Nimble owns placement; these keep the
-        // windows parked and say why if that ever changes.
         if !state.observation.permission {
             let reason = "Workspace recovery needs Accessibility permission.";
             state.pending_exclusion_releases = state.isolation.pending_for_excluded(
@@ -797,15 +735,11 @@ impl Manager {
         }
     }
 
-    /// Restore journalled windows only while no other process owns placement.
-    /// Mandatory journal recovery is never suppressed by app exclusion rules.
     fn recover_isolation(
         state: &mut State,
         tiler: &mut Tiler,
         screens: &[Screen],
     ) -> Result<(), String> {
-        // Recovery finds windows by identity, so an unfinished Workspace edit
-        // never holds it back.
         let result = if !state.isolation.has_entries() {
             Ok(())
         } else if !state.observation.permission {
@@ -849,7 +783,6 @@ impl Manager {
         result
     }
 
-    /// Recheck native bounds and give recovery priority over any normal moves.
     fn check_isolation(
         state: &mut State,
         tiler: &mut Tiler,
@@ -933,7 +866,6 @@ impl Manager {
 
     fn refresh(&self) {
         self.refresh_with(|state, tiler| {
-            // While managing, the loop publishes new focus with desk selection.
             if state.ownership() != "manager" {
                 return Self::sample_window_app(state, tiler);
             }
@@ -953,7 +885,6 @@ impl Manager {
     }
 
     fn refresh_with(&self, after_refresh: impl FnOnce(&mut State, &mut Tiler) -> bool) {
-        // Serialise desktop reads so an older sample cannot overwrite a newer one.
         let observe = self.observe.lock().unwrap();
         let config = (self.read_desks)();
         let tiling_update = self.read_tiling().and_then(Result::ok);
@@ -984,8 +915,6 @@ impl Manager {
             }
             match config {
                 Ok(config) => {
-                    // Reading settles an unfinished Workspace edit first, so
-                    // a successful read means none is waiting.
                     let changed_config = config != state.desks.config
                         || state.desk_error.is_some()
                         || state.workspace_edit_pending;
@@ -1037,9 +966,6 @@ impl Manager {
                     )
         });
     }
-    /// Requests window management as Nimble starts, unless something makes
-    /// placement unsafe. A launch from the login item also needs Start at
-    /// login and the opt-in to resume management at login.
     #[cfg(any(test, target_os = "macos"))]
     fn manage_at_launch(
         &self,
@@ -1047,7 +973,6 @@ impl Manager {
         start_at_login: Result<bool, String>,
         opted_in: bool,
     ) {
-        // Refresh also attempts journal recovery while placement is still off.
         self.refresh();
         self.update(|state| {
             let reason = match (login_launch, start_at_login) {
@@ -1103,8 +1028,6 @@ impl Manager {
         self.execute_desk_action(command, target, no_wrap, false, |_| Ok(None))
     }
 
-    /// Bench sends share desk-send's transfer and rollback, without raising or
-    /// focusing windows. A landing selection uses desk-switch's focus history.
     #[cfg(any(target_os = "macos", test))]
     fn desk_action(
         &self,
@@ -1249,9 +1172,6 @@ impl Manager {
                 .copied()
                 .collect::<Vec<_>>();
             tiler.record_transfers(&transferred);
-            // Move the sticky overlay across displays after the isolated
-            // transaction commits, through the same read-back and transfer-recording
-            // path focus-only mode uses, without parking or journalling it.
             let overlay_moves = switch
                 .moves
                 .iter()
@@ -1274,9 +1194,6 @@ impl Manager {
                 )),
             };
         }
-        // Raising and focus are best effort. An app that declines focus never
-        // undoes the switch, and wherever focus ends up is acknowledged so
-        // the next tick does not select the old desk again.
         if sent.is_none() {
             tiler.raise(&switch.raise);
             if let Some(id) = switch.focus {
@@ -1284,8 +1201,6 @@ impl Manager {
             }
         }
         desks.acknowledge_focus(tiler.focused());
-        // Tile the selected desk immediately. If an isolated move appears
-        // unsettled in this read, recover before placing anything else.
         tiler.set_desks(desks.view(&screens));
         if state.tiling() {
             match tiler.retile(&screens, Some(&effective_config)) {
@@ -1319,16 +1234,12 @@ impl Manager {
         );
         state.revision += 1;
         self.notify_changed();
-        // Run the hooks for the new desk now, not at the next tick. A bench
-        // sends many windows without changing focus, so the tick is enough.
         if !bench && let Some(tx) = self.events.get() {
             let _ = tx.send(Event::Wake);
         }
         overlay_error.map_or(Ok(()), Err)
     }
 
-    /// The focus the hooks report, while this process manages windows.
-    /// Reads only the last sample, so it never waits on an app.
     #[cfg(test)]
     fn hook_focus(&self) -> hooks::Sample {
         let state = self.state.lock().unwrap();
@@ -1336,8 +1247,6 @@ impl Manager {
         Self::hook_sample(&state, &tiler)
     }
 
-    /// The hooks' view of `state`, read under the same locks as the tick
-    /// that loaded the settings and desks it reports.
     fn hook_sample(state: &State, tiler: &Tiler) -> hooks::Sample {
         match state.ownership() {
             "manager" => {}
@@ -1346,7 +1255,6 @@ impl Manager {
         }
         let (desk, window) = state.desks.focus();
         let bundle_id = state.observation.focused.clone();
-        // Report the frontmost excluded app even if it has no eligible Workspace window.
         if let Some(excluded) = tiler.focused_excluded(&state.tiling_config) {
             return hooks::Sample::Focused(hooks::Focus {
                 desk: desk.to_owned(),
@@ -1355,8 +1263,6 @@ impl Manager {
                 bundle_id: excluded.bundle_id.clone().or(bundle_id).unwrap_or_default(),
             });
         }
-        // The sampled app can be a tick old, so only trust it when the
-        // tiler sees no focused window of its own.
         if let Some(focused_app) = state.focused_window_app.as_ref()
             && tiler.focused().is_none()
             && state.tiling_config.excludes_macos(
@@ -1375,7 +1281,6 @@ impl Manager {
                     .unwrap_or_default(),
             });
         }
-        // The focused window's app, else the frontmost app by its bundle ID.
         let app = tiler
             .observed
             .iter()
@@ -1397,8 +1302,6 @@ impl Manager {
         })
     }
 
-    /// Serialises a saved-frame placement with tiling and observes membership before the
-    /// move, so a saved monitor does not implicitly become a desk-send.
     #[cfg(any(target_os = "macos", test))]
     fn bench_frame(
         &self,
@@ -1458,7 +1361,6 @@ impl Manager {
         }
         let result = place();
         if let Some(id) = id {
-            // Even a partially refused placement may have moved the window.
             tiler.acknowledge_placement(id);
         }
         state.revision += 1;
@@ -1466,24 +1368,17 @@ impl Manager {
         result
     }
 
-    /// Returns windows to their saved frames. `sweep` also gathers windows
-    /// stranded off every display; without it, as on quit, a session that
-    /// never placed a window has nothing to do and needs no permission.
     fn recover(&self, sweep: bool) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
         if !state.observation.supported {
             return Err("unsupported".into());
         }
-        // Release ownership even on a partial failure. A later tick must not
-        // tile the windows again while the person restores permission.
         state.requested = false;
         state.paused = false;
         state.actions.deactivate();
         if let Some(runner) = self.action_runner.get() {
             runner.clear_queued();
         }
-        // Held with the state lock, so no tick or desk command can place a
-        // window between this check and the restore.
         let mut tiler = self.tiler.lock().unwrap();
         let journalled = state.isolation.has_entries();
         let restrict_sweep = journalled || state.isolation.used();
@@ -1508,8 +1403,6 @@ impl Manager {
             }
             let config = state.tiling_config.clone();
             tiler.set_overlay(&state.desks.config.overlay);
-            // Without readable rules a sweep can't tell which apps are
-            // excluded, so it only replays what Nimble itself moved.
             if sweep && !restrict_sweep && rules_read {
                 tiler.collect_stranded(&screens, &config)?;
             }
@@ -1531,16 +1424,12 @@ impl Manager {
         result
     }
 
-    /// Stops placement and restores this session's frames on quit. A session
-    /// that is unsupported or never placed a window has nothing to do.
     fn exit(&self) -> Result<(), String> {
         {
             let mut state = self.state.lock().unwrap();
             if !state.observation.supported {
                 return Ok(());
             }
-            // Released under the state lock, so no tick or desk command can
-            // place a window after this check.
             state.quitting = true;
             state.requested = false;
             state.paused = false;
@@ -1552,13 +1441,10 @@ impl Manager {
                 return Ok(());
             }
         }
-        // Polling stops once placement is disabled, so read today's displays
-        // and permission instead of trusting the last sample.
         self.refresh();
         self.recover(false)
     }
 
-    /// Refresh desktop state and reconcile desk focus before waking subscribers.
     fn tick(
         &self,
         refresh: bool,
@@ -1592,8 +1478,6 @@ impl Manager {
         self.tick(false, config, settings)
     }
 
-    /// Track membership and reread settings while Nimble owns placement,
-    /// including while paused. Invalid settings keep the previous config.
     fn tile_state(
         state: &mut State,
         tiler: &mut Tiler,
@@ -1606,9 +1490,6 @@ impl Manager {
         let mut error = None;
         if state.ownership() == "manager" {
             let mut apply = |state: &mut State, next: crate::tiling::TilingConfig| {
-                // Hooks never move a window, and exclude rule additions use
-                // targeted parked-window release without unparking unrelated
-                // apps. Other layout edits reset the isolation gate.
                 let mut layout = config.clone();
                 layout.hooks = next.hooks.clone();
                 layout.exclude = next.exclude.clone();
@@ -1622,10 +1503,6 @@ impl Manager {
             };
             match settings() {
                 Ok(next) => apply(state, next),
-                // A broken tiling.toml keeps the rules already read this
-                // session, which may be newer than the loop's copy. Before
-                // any read it falls back to its last good copy, so its
-                // exclusions still hold; with none, nothing is placed.
                 Err(failure) => match fallback() {
                     Some(last_good) => {
                         apply(state, last_good);
@@ -1676,8 +1553,6 @@ impl Manager {
                 }
                 state.desks.prune(tiler.known_ids());
                 state.desks.update_exclusions(&tiler.observed, &config);
-                // New windows may already have focus while their read frame
-                // is still on the display their app chose for them.
                 for (id, desk) in tiler.take_reassigned() {
                     state.desks.assign(id, &desk);
                 }
@@ -1691,8 +1566,6 @@ impl Manager {
                     let mut moves = state
                         .desks
                         .follow(&screens, &tiler.managed_observed(&config));
-                    // A window this tick already tiled on its desk's
-                    // display needs no second move there.
                     moves.retain(|m| {
                         !tiler.just_tiled(m.id) && state.isolation.parked_frame(m.id).is_none()
                     });
@@ -1741,8 +1614,6 @@ impl Manager {
         action: Action,
         config: &crate::tiling::TilingConfig,
     ) -> Result<(), String> {
-        // Rules may have changed since the loop last read them, and a
-        // window released by a newer exclusion must never be tiled again.
         let fresh = self.read_tiling().and_then(Result::ok);
         let config = fresh.as_ref().unwrap_or(config);
         let mut state = self.state.lock().unwrap();
@@ -1784,11 +1655,9 @@ impl Manager {
     }
 }
 
-/// Called once a Bench switch started by a Workspace action has finished.
 #[cfg(unix)]
 type ActionBenchDone = Box<dyn FnOnce() + Send>;
 
-/// Keeps Workspace actions quiet while a Bench switch an action started runs.
 #[cfg(unix)]
 struct ActionBenchGuard {
     manager: std::sync::Weak<Manager>,
@@ -1829,8 +1698,6 @@ impl crate::tiling::Desktop for TestDesktop {
     fn apply(&mut self, _: &[crate::tiling::Move]) {}
 }
 
-/// The tiling settings with the configured desk overlay always floating, and
-/// display rules that name part of a display's name given its full name.
 #[cfg(unix)]
 fn effective(
     config: &crate::tiling::TilingConfig,
@@ -1853,8 +1720,6 @@ fn effective(
 #[cfg(unix)]
 static MANAGER: std::sync::OnceLock<std::sync::Arc<Manager>> = std::sync::OnceLock::new();
 
-// A recipe can start before the manager worker finishes its initial desktop
-// sample. Carry those reservations into the new state before it can place.
 #[cfg(unix)]
 static EARLY_RECIPES: Mutex<usize> = Mutex::new(0);
 
@@ -1872,8 +1737,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         let settings = move || {
             use tauri::Manager as _;
             let store = settings_app.state::<crate::runtime::RuntimeState>().store();
-            // Polled every second, so read only tiling.toml, without
-            // refreshing the backup.
             let tiling = store
                 .peek_namespace("tiling")
                 .map_err(|error| error.to_string())?;
@@ -1889,7 +1752,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             Ok(desks::Config::parse(value.as_ref())?.with_displays(displays.as_ref()))
         };
         let read_tiling_app = app.clone();
-        // tiling.toml as it is now, without writing its last good copy.
         let read_tiling = move || {
             use tauri::Manager as _;
             let store = read_tiling_app
@@ -1901,7 +1763,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             crate::tiling::TilingConfig::from_namespace(tiling.as_ref())
         };
         let last_good_app = app.clone();
-        // The last good copy of a broken tiling.toml, without writing it.
         let last_good_tiling = move || {
             use tauri::Manager as _;
             let store = last_good_app
@@ -1938,7 +1799,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             let path = runtime.workspace_data().join("desk-recovery.json");
             let mut state = manager.state.lock().unwrap();
             state.workspace_edit_pending = runtime.store().has_workspace_edit();
-            // Nothing is placed until the app rules have been read once.
             state.tiling_unread = true;
             state.isolation = Isolation::open(Ok(path));
         }
@@ -1972,7 +1832,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         #[cfg(target_os = "macos")]
         {
             let watched = manager.clone();
-            // A busy manager is managing windows, so keep watching then.
             focus::watch(tx.clone(), move || {
                 watched
                     .subscribers
@@ -1988,7 +1847,6 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
         {
             crate::dropzone::install(app.clone());
             let watched = manager.clone();
-            // Only while Nimble places windows; a busy manager is.
             crate::tiling::watch::start(move || {
                 watched
                     .state
@@ -2029,7 +1887,6 @@ struct KeyLoop<'a, R> {
     registrar: &'a R,
     tx: &'a std::sync::mpsc::Sender<Event>,
     keys: shortcuts::Shortcuts,
-    /// Direct-key sync cannot tell whether temporary service keys would register.
     service_error: Option<String>,
 }
 
@@ -2103,8 +1960,6 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
                 if result.is_ok() {
                     *config = next;
                 } else {
-                    // Keep retrying the failed bindings until the next settings read,
-                    // rather than briefly reporting success from the old bindings.
                     config.shortcuts = next.shortcuts;
                 }
                 result
@@ -2184,7 +2039,6 @@ impl Manager {
         result: Result<(), String>,
         response: Option<std::sync::mpsc::Sender<Result<(), String>>>,
     ) {
-        // The endpoint records CLI outcomes, including commands that never queued.
         if response.is_none() {
             self.log_outcome(command_log::Source::Keyboard, action.into(), &result);
         }
@@ -2249,11 +2103,9 @@ fn run_loop(
                 };
             let sample = manager.tick(refresh, &mut config, &settings);
             hooks.sample(sample, &config.hooks);
-            // Keep Nimble's window inside the tiling area as the bar or gaps change.
             #[cfg(target_os = "macos")]
             {
                 let areas = manager.main_window_areas(&config);
-                // Capsules line up with the windows' left and right edges.
                 crate::bar::publish_window_edges(
                     app,
                     areas
@@ -2266,8 +2118,6 @@ fn run_loop(
                         })
                         .collect(),
                 );
-                // The window may show after the first areas arrive, so its
-                // first placement is retried until it happens.
                 if crate::main_window::publish(areas) || crate::main_window::awaits_placement() {
                     crate::main_window::place(app);
                 }
@@ -2306,7 +2156,6 @@ fn run_loop(
         manager.poll_actions(Instant::now());
         let scope = manager.state.lock().unwrap().key_scope(Instant::now());
         if key_loop.sync(manager, &config, scope).is_err() {
-            // A failed one-shot registration must release all temporary keys.
             key_loop.keys.cancel();
             let _ = key_loop.keys.sync(
                 app,
@@ -2352,7 +2201,6 @@ fn run_loop(
         };
         let action = match binding {
             Some(Binding::Window(action)) => action,
-            // A key queued just before a pause does nothing once paused.
             Some(Binding::Desk(desk)) => {
                 crate::bar::release_keyboard();
                 manager.complete_desk_key(&desk);
@@ -2378,7 +2226,6 @@ fn run_loop(
                 }
             }
             _ => {
-                // A window command acts on the app in front, not on the bar.
                 crate::bar::release_keyboard();
                 key_loop.window_binding(manager, action, &mut config, &settings)
             }
@@ -2397,7 +2244,6 @@ impl Drop for Recipe {
     }
 }
 
-/// Gives a newly visible Workspace bar the manager's latest state.
 #[cfg(target_os = "macos")]
 pub(crate) fn bar_changed() {
     if let Some(tx) = MANAGER.get().and_then(|manager| manager.events.get()) {
@@ -2405,8 +2251,6 @@ pub(crate) fn bar_changed() {
     }
 }
 
-/// A window finished moving or resizing by hand: look at the layout now
-/// instead of at the next tick.
 #[cfg(target_os = "macos")]
 pub(crate) fn window_settled() {
     if let Some(manager) = MANAGER.get() {
@@ -2414,14 +2258,9 @@ pub(crate) fn window_settled() {
     }
 }
 
-/// The manager is busy with a step or command.
 #[cfg(target_os = "macos")]
 pub(crate) struct Busy;
 
-/// What dropping the window being dragged now would do: the part of a tile
-/// to light up, whether it swaps or inserts, and the dragged window's
-/// number; `None` when there is no zone. Never waits on a busy manager; it
-/// answers `Busy` then, so the caller keeps what it shows.
 #[cfg(target_os = "macos")]
 pub(crate) fn drop_zone_now() -> Result<
     Option<(
@@ -2438,7 +2277,6 @@ pub(crate) fn drop_zone_now() -> Result<
     Ok(tiler.drop_zone_now())
 }
 
-/// Lets the watcher sample a held window without waiting on a layout pass.
 #[cfg(target_os = "macos")]
 pub(crate) fn track_drag() -> bool {
     MANAGER
@@ -2447,7 +2285,6 @@ pub(crate) fn track_drag() -> bool {
         .is_some_and(|mut tiler| tiler.track_drag())
 }
 
-/// The mouse went up after a drag: remember where the window was dropped.
 #[cfg(target_os = "macos")]
 pub(crate) fn record_drop(point: Option<(i32, i32)>) {
     if let Some(manager) = MANAGER.get() {
@@ -2455,9 +2292,6 @@ pub(crate) fn record_drop(point: Option<(i32, i32)>) {
     }
 }
 
-/// What the focus highlight needs to know about `window`: whether tiling
-/// is paused and its desk's colour. Never waits on a busy manager; `None`
-/// then means "keep what you had".
 pub(crate) fn highlight_context(window: u64) -> Option<crate::highlight::Context> {
     #[cfg(unix)]
     {
@@ -2500,8 +2334,6 @@ pub(crate) fn reserve_recipe() -> Recipe {
     Recipe
 }
 
-/// Sends a bench slot through the manager's live AX identity table. This never
-/// follows the window or changes focus, even for a superseded switch.
 #[cfg(target_os = "macos")]
 pub(crate) fn send_bench_window(
     pid: i32,
@@ -2515,11 +2347,6 @@ pub(crate) fn send_bench_window(
     })
 }
 
-/// Looks up a captured AX element without identifying, managing or moving it.
-/// Exactly one CFEqual match is required; session IDs, titles and frames are
-/// deliberately not used to join the two desktops. Also returns the logical
-/// frame of a window parked off-screen on an inactive desk, so a capture never
-/// saves where it is parked.
 #[cfg(target_os = "macos")]
 pub(crate) fn capture_bench_window(
     element: &core_foundation::base::CFType,
@@ -2562,7 +2389,6 @@ impl Manager {
         let assignment = if state.ownership() != "manager" || state.paused {
             Err("Enable and unpause window management to capture workspaces and order.".into())
         } else if state.recovery_pending() {
-            // Trees stop updating until recovery finishes, so they may be stale.
             Err(
                 "Restore the pending Workspace windows before capturing workspaces and order."
                     .into(),
@@ -2588,7 +2414,6 @@ impl Manager {
     }
 }
 
-/// Values whose retained element is CFEqual to `element`.
 #[cfg(target_os = "macos")]
 fn equal_elements<T>(
     element: &core_foundation::base::CFType,
@@ -2597,15 +2422,13 @@ fn equal_elements<T>(
     use core_foundation::base::{CFEqual, TCFType};
     candidates
         .into_iter()
-        .filter(|(candidate, _)| {
-            // SAFETY: Both retained CF objects are alive for the comparison.
-            unsafe { CFEqual(candidate.as_CFTypeRef(), element.as_CFTypeRef()) != 0 }
+        .filter(|(candidate, _)| unsafe {
+            CFEqual(candidate.as_CFTypeRef(), element.as_CFTypeRef()) != 0
         })
         .map(|(_, value)| value)
         .collect()
 }
 
-/// The logical frame of the one known window equal to `element`, when parked.
 #[cfg(target_os = "macos")]
 fn captured_frame(
     element: &core_foundation::base::CFType,
@@ -2644,7 +2467,6 @@ fn match_captured_element(
     }
 }
 
-/// Places a saved bench frame without overriding desk recovery or treating it as a manual drop.
 #[cfg(target_os = "macos")]
 pub(crate) fn place_bench_frame(
     pid: i32,
@@ -2658,7 +2480,6 @@ pub(crate) fn place_bench_frame(
     }
 }
 
-/// Selects a bench's landing desk and its most recently focused live window.
 #[cfg(target_os = "macos")]
 pub(crate) fn select_bench_desk(desk: &str) -> Result<(), String> {
     let manager = MANAGER.get().ok_or("Window management is unavailable.")?;
@@ -2666,7 +2487,6 @@ pub(crate) fn select_bench_desk(desk: &str) -> Result<(), String> {
     manager.desk_action("desk-switch", Some(desk), true, |_| Ok(None))
 }
 
-/// Returns windows to their original visible frames while their AX identities are live.
 pub(crate) fn recover() -> Result<(), String> {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
@@ -2676,7 +2496,6 @@ pub(crate) fn recover() -> Result<(), String> {
     Err("Window management is unavailable in this session.".into())
 }
 
-/// Attempt to return session frames before the updater requests a restart.
 pub(crate) async fn prepare_for_restart() {
     #[cfg(unix)]
     if let Some(manager) = MANAGER.get() {
@@ -2690,7 +2509,6 @@ pub(crate) async fn prepare_for_restart() {
     }
 }
 
-/// Wait for recovery on a worker thread before honouring a normal quit.
 pub(crate) fn recover_before_exit(
     app: &tauri::AppHandle,
     code: Option<i32>,
@@ -2708,8 +2526,6 @@ pub(crate) fn recover_before_exit(
             return;
         };
         if code == Some(tauri::RESTART_EXIT_CODE) {
-            // The updater already recovered before allowing this restart.
-            // Tauri does not let listeners delay its restart event.
             return;
         }
         let begin = match EXIT_STATE.compare_exchange(
@@ -2751,7 +2567,6 @@ fn run_cli_action(action: Action, text: &str) -> Result<(), String> {
     }
 }
 
-/// Dispatches recognised CLI commands before any GUI plugins start.
 pub fn dispatch() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next()?;
@@ -2930,7 +2745,6 @@ mod tests {
             ),
             Some(logical)
         );
-        // Not parked, unknown or ambiguous: keep the live frame.
         assert_eq!(
             captured_frame(&element, vec![(3, element.clone())], parked),
             None
@@ -3369,7 +3183,6 @@ mod tests {
         assert!(manager.recover(true).is_err());
     }
 
-    /// Moves windows as asked, optionally reporting every frame as cached.
     struct Settling {
         windows: Arc<Mutex<Vec<crate::tiling::Observed>>>,
         applied: Arc<Mutex<Vec<crate::tiling::Move>>>,
@@ -3495,8 +3308,6 @@ mod tests {
         assert!(empty.tiles.is_empty());
         assert_eq!(internal.workspaces[0].name, "Mail");
 
-        // A Workspace uses the primary display as fallback while any display
-        // exists. The unassigned group can only appear with no known displays.
         manager.update(|state| {
             state.observation.displays = json!([]);
             true
@@ -3563,7 +3374,6 @@ mod tests {
             state.requested = false;
             true
         });
-        // The built-in display goes away after polling has stopped.
         *displays.lock().unwrap() = json!([two_displays()[0]]);
         manager.exit().unwrap();
         let last = *applied.lock().unwrap().last().unwrap();
@@ -3645,7 +3455,6 @@ mod tests {
         manager
             .desk_command("desk-switch", Some("7"), false)
             .unwrap();
-        // A switch wakes the loop, so the hooks see it at once.
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         manager
             .desk_command("desk-send-and-follow", Some("2"), false)
@@ -3776,8 +3585,6 @@ mod tests {
         assert_eq!(frame(3).width, 800);
         assert_eq!(snapshot(&manager)["tiledWindows"], 3);
 
-        // Sending without following keeps desk 1 selected and focuses the
-        // window left on it, which now fills the display.
         let sent = frame(1);
         manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(*focused.lock().unwrap(), 2);
@@ -3786,7 +3593,6 @@ mod tests {
         assert_eq!((frame(2).x, frame(2).width), (0, 1000));
         assert_eq!(snapshot(&manager)["tiledWindows"], 2);
 
-        // Sending and following merges the window into desk 6's tree.
         manager
             .desk_command("desk-send-and-follow", Some("6"), false)
             .unwrap();
@@ -3794,7 +3600,6 @@ mod tests {
         assert_eq!((frame(3).x, frame(3).width), (1000, 400));
         assert_eq!((frame(2).x, frame(2).width), (1400, 400));
 
-        // Switching to desk 2 tiles the window sent there and focuses it.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
@@ -3802,8 +3607,6 @@ mod tests {
         assert_eq!(active(&manager), ["2", "6"]);
         assert_eq!((frame(1).x, frame(1).width), (0, 1000));
 
-        // A bench sends the identified slot, not the focused window, and
-        // never follows or focuses it. The existing desk tree still tiles.
         manager
             .desk_action("desk-send", Some("2"), true, |_| Ok(Some(3)))
             .unwrap();
@@ -3820,8 +3623,6 @@ mod tests {
             "2"
         );
         assert_eq!((frame(3).x, frame(3).width), (500, 500));
-        // The landing selection uses the desk's last-focused window (2),
-        // rather than the newly sent slot (3).
         manager
             .desk_action("desk-switch", Some("6"), true, |_| Ok(None))
             .unwrap();
@@ -3833,8 +3634,6 @@ mod tests {
             Err("Unknown Workspace.".into())
         );
         assert_eq!(frame(3), before);
-        // The unknown target falls back onto the saved monitor, without
-        // turning a programmatic move into a manual drop on desk 6.
         let fallback = Rect {
             x: 1100,
             y: 30,
@@ -3870,7 +3669,6 @@ mod tests {
                 .members[&3],
             "2"
         );
-        // Later manual changes are still recognised normally.
         windows
             .lock()
             .unwrap()
@@ -3926,8 +3724,6 @@ mod tests {
     fn a_declined_focus_neither_undoes_a_switch_nor_selects_the_old_desk_again() {
         use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
 
-        /// Focus on window 2 is declined, and its app's other window, 3,
-        /// takes focus instead, as an app may when it is activated.
         struct Declining {
             focused: Arc<Mutex<WindowId>>,
             raised: Arc<Mutex<Vec<WindowId>>>,
@@ -3992,7 +3788,6 @@ mod tests {
                 .find(|desk| desk["active"] == true)
                 .map(|desk| desk["name"].as_str().unwrap().to_owned())
         };
-        // Desks only: paused, so nothing is tiled.
         manager.update(|state| {
             state.paused = true;
             true
@@ -4000,7 +3795,6 @@ mod tests {
         manager.tile(&mut Default::default(), || Ok(Default::default()));
         manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(*focused.lock().unwrap(), 1);
-        // Desk 1 keeps windows 1 and 3; 3 rises under the focused window 1.
         assert_eq!(*raised.lock().unwrap(), [3]);
         manager
             .desk_command("desk-switch", Some("2"), false)
@@ -4015,8 +3809,6 @@ mod tests {
     fn a_window_sent_across_displays_reaches_its_tile_after_a_refused_resize() {
         use crate::tiling::{Desktop, Move, Observed, Rect, Tiler, WindowId};
 
-        /// Keeps a window's size on the first write after it crosses to
-        /// another display, as macOS does for some apps.
         struct Crossing {
             windows: Arc<Mutex<Vec<Observed>>>,
             crossed: Arc<Mutex<bool>>,
@@ -4044,7 +3836,6 @@ mod tests {
                                 w.frame.y = m.frame.y;
                                 w.frame.height = w.frame.height.min(500);
                             } else if std::mem::take(&mut *crossed) {
-                                // The first resize after crossing is refused.
                             } else {
                                 w.frame = m.frame;
                             }
@@ -4134,8 +3925,6 @@ mod tests {
 
     struct IsolatedDesktopState {
         windows: Vec<crate::tiling::Observed>,
-        /// Windows that are currently minimised, fullscreen or excluded/protected:
-        /// live in `known_ids` (so membership persists) but absent from `windows()`.
         hidden_or_protected: std::collections::BTreeSet<crate::tiling::WindowId>,
         focused: Option<crate::tiling::WindowId>,
         raised: Vec<crate::tiling::WindowId>,
@@ -4442,7 +4231,6 @@ mod tests {
         let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
             windows: vec![
                 observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
-                // Two Rider windows sharing the same app/title keep independent frames and identities.
                 observed_win(2, "com.jetbrains.rider", "Rider", 120, 90, 420, 300),
                 observed_win(3, "com.jetbrains.rider", "Rider", 560, 130, 360, 260),
                 observed_win(4, "com.apple.Safari", "Safari", 40, 40, 300, 300),
@@ -4468,21 +4256,17 @@ mod tests {
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
 
-        // Initial tick puts all HISENSE windows on desk 1, tiling only Ghostty and Safari.
         manager.tile(&mut config, float_on);
         assert_eq!(snapshot(&manager)["tiledWindows"], 2);
         assert_eq!(frame_in(&desktop, 2), rider_a_initial);
         assert_eq!(frame_in(&desktop, 3), rider_b_initial);
 
-        // Move Safari (4) to desk 2 (inactive) so desk 1 has Ghostty + both Rider floats,
-        // and desk 2 has Safari (parked).
         desktop.lock().unwrap().focused = Some(4);
         manager.desk_command("desk-send", Some("2"), false).unwrap();
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
         assert!(frame_in(&desktop, 4).x >= 999 || frame_in(&desktop, 4).y >= 799);
 
-        // Hand-move both Rider windows to distinct positions.
         let rider_a_moved = crate::tiling::Rect {
             x: 180,
             y: 110,
@@ -4504,8 +4288,6 @@ mod tests {
         }
         manager.tile(&mut config, float_on);
 
-        // Switch desk 1 -> desk 2: Ghostty AND both Rider floats park; Safari restores;
-        // OpenWhispr overlay stays visible at its frame.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
@@ -4525,7 +4307,6 @@ mod tests {
         );
         assert_eq!(frame_in(&desktop, 5), overlay_initial);
 
-        // Switch back desk 2 -> desk 1: both Rider windows return to their exact hand-moved frames.
         manager
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -4533,7 +4314,6 @@ mod tests {
         assert_eq!(frame_in(&desktop, 3), rider_b_moved);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
 
-        // Switch desk 1 -> empty desk 3: Ghostty AND both Rider floats park; overlay stays visible.
         manager
             .desk_command("desk-switch", Some("3"), false)
             .unwrap();
@@ -4552,7 +4332,6 @@ mod tests {
         assert_eq!(frame_in(&desktop, 2), rider_a_moved);
         assert_eq!(frame_in(&desktop, 3), rider_b_moved);
 
-        // Manually float Ghostty with Alt+X, hand-move it, and verify it parks and restores too.
         desktop.lock().unwrap().focused = Some(1);
         manager.window_action(Action::Float, &config).unwrap();
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
@@ -4574,7 +4353,6 @@ mod tests {
         assert_eq!(frame_in(&desktop, 1), ghostty_moved);
         assert_eq!(snapshot(&manager)["tiledWindows"], 0);
 
-        // Un-float Ghostty and Rider A with Alt+X: both join desk 1's tile tree and park as tiles.
         desktop.lock().unwrap().focused = Some(1);
         manager.window_action(Action::Float, &config).unwrap();
         desktop.lock().unwrap().focused = Some(2);
@@ -4588,20 +4366,16 @@ mod tests {
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
         assert_eq!(frame_in(&desktop, 2).width, 500);
-        // Re-float Rider A with Alt+X: returns to its saved hand-moved floating frame.
         desktop.lock().unwrap().focused = Some(2);
         manager.window_action(Action::Float, &config).unwrap();
         assert_eq!(frame_in(&desktop, 2), rider_a_moved);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
 
-        // Rule change while Rider windows are parked: removing Rider's float rule recovers parked
-        // windows safely and tiles Rider when its desk is selected.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
         assert!(frame_in(&desktop, 2).x >= 999);
         manager.tile(&mut config, || Ok(rider_config(false)));
-        // Parked windows were recovered on config change; switching to desk 1 now tiles Rider too.
         manager
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -4641,9 +4415,6 @@ mod tests {
             ..observation()
         }));
 
-        // The overlay follows across displays immediately without parking
-        // or taking focus, records its transfer so Bring all windows back restores it,
-        // refuses Alt+X and desk-send, and CloseOthers stays tiled-only.
         let iso_mgr = isolated_manager(desktop.clone(), obs, journal);
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
@@ -4662,13 +4433,10 @@ mod tests {
         assert_eq!(desktop.lock().unwrap().focused, Some(4));
         assert!(frame_in(&desktop, 5).x >= 1000 && frame_in(&desktop, 5).x < 1799);
 
-        // Overlay refuses Alt+X and desk-send.
         desktop.lock().unwrap().focused = Some(5);
         assert!(iso_mgr.window_action(Action::Float, &config).is_err());
         assert!(iso_mgr.desk_command("desk-send", Some("1"), false).is_err());
 
-        // Close others is tiled-only: focused on Rider refuses; focused on Ghostty closes Safari
-        // while leaving Rider and OpenWhispr untouched.
         iso_mgr
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -4680,8 +4448,6 @@ mod tests {
         assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 3));
         assert!(desktop.lock().unwrap().windows.iter().any(|w| w.id == 5));
 
-        // Switch back to Built-in so the overlay moves across displays in isolated mode, then
-        // verify Bring all windows back returns the overlay to its original frame on HISENSE.
         iso_mgr
             .desk_command("desk-switch", Some("6"), false)
             .unwrap();
@@ -4703,7 +4469,6 @@ mod tests {
             focused: Some(1),
             raised: Vec::new(),
             closed: Vec::new(),
-            // The Retina display is mirrored, so the native sample leaves it out.
             topology: vec![isolated_topology()[0]],
             stale: Default::default(),
             unavailable: Default::default(),
@@ -4737,9 +4502,7 @@ mod tests {
         let desktop = Arc::new(Mutex::new(IsolatedDesktopState {
             windows: vec![
                 observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
-                // Oversize Rider window larger than Built-in (800x480) to verify work-area fitting.
                 observed_win(2, "com.jetbrains.rider", "Rider", 80, 60, 920, 600),
-                // Secondary Rider window that fits Built-in and should retain its exact size.
                 observed_win(3, "com.jetbrains.rider", "Rider", 650, 300, 320, 220),
                 observed_win(4, "com.apple.mail", "Mail", 1050, 40, 300, 300),
                 observed_win(5, "com.openwhispr.app", "OpenWhispr", 400, 700, 120, 40),
@@ -4764,11 +4527,8 @@ mod tests {
         let mut config = rider_config(true);
         let float_on = || Ok(rider_config(true));
         manager.tile(&mut config, float_on);
-        assert_eq!(snapshot(&manager)["tiledWindows"], 2); // Ghostty on ext, Mail on int
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
 
-        // 1. Single desk-send of oversize Rider (2) to active desk 6 (Built-in):
-        //    fits into Built-in's work area (800x480), does not retile Mail, keeps focus on desk 1
-        //    (Ghostty), and leaves OpenWhispr on HISENSE.
         desktop.lock().unwrap().focused = Some(2);
         manager.desk_command("desk-send", Some("6"), false).unwrap();
         assert_eq!(
@@ -4794,8 +4554,6 @@ mod tests {
         assert!(frame_in(&desktop, 5).x < 1000);
         assert_eq!(snapshot(&manager)["tiledWindows"], 2);
 
-        // 2. Single desk-send of secondary Rider (3) to INACTIVE desk 7 (Built-in):
-        //    parks Rider 3 in Built-in's corner with activation fitted to Built-in and retains size.
         desktop.lock().unwrap().focused = Some(3);
         manager.desk_command("desk-send", Some("7"), false).unwrap();
         assert_eq!(desktop.lock().unwrap().focused, Some(1));
@@ -4807,10 +4565,8 @@ mod tests {
         assert_eq!((rider_3_on_int.width, rider_3_on_int.height), (320, 220));
         assert!(rider_3_on_int.x >= 1000 && rider_3_on_int.x + rider_3_on_int.width <= 1800);
         assert!(rider_3_on_int.y >= 20 && rider_3_on_int.y + rider_3_on_int.height <= 500);
-        assert_eq!(snapshot(&manager)["tiledWindows"], 1); // Only Ghostty on ext; Rider 3 floats
+        assert_eq!(snapshot(&manager)["tiledWindows"], 1);
 
-        // 3. Single desk-send-and-follow of Rider 3 back to desk 1 (HISENSE):
-        //    retains size, follows focus to Rider 3, moves overlay back to HISENSE.
         desktop.lock().unwrap().focused = Some(3);
         manager
             .desk_command("desk-send-and-follow", Some("1"), false)
@@ -4824,8 +4580,6 @@ mod tests {
         assert!(frame_in(&desktop, 3).x < 1000);
         assert!(frame_in(&desktop, 5).x < 1000);
 
-        // 4. Bench-routed float (Rider 3) in isolated mode succeeds (never falls back to saved
-        //    rectangles), retains size on Built-in, does not retile or steal focus.
         desktop.lock().unwrap().focused = Some(1);
         manager
             .desk_action("desk-send", Some("7"), true, |_| Ok(Some(3)))
@@ -4838,9 +4592,6 @@ mod tests {
         assert!(frame_in(&desktop, 3).x >= 1000 && frame_in(&desktop, 3).x < 1799);
         assert_eq!(snapshot(&manager)["tiledWindows"], 1);
 
-        // 5. Mixed desk-move-all-then-switch (Ghostty tile + Rider 3 float back on desk 1 -> desk 6):
-        //    Ghostty tiles alongside Mail on desk 6; Rider 3 stays floating with retained size;
-        //    OpenWhispr follows to Built-in without taking focus.
         manager
             .desk_action("desk-send", Some("1"), true, |_| Ok(Some(3)))
             .unwrap();
@@ -4850,10 +4601,9 @@ mod tests {
             .unwrap();
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "6");
         assert_eq!(desktop.lock().unwrap().focused, Some(1));
-        assert_eq!(snapshot(&manager)["tiledWindows"], 2); // Mail + Ghostty tiled on desk 6
+        assert_eq!(snapshot(&manager)["tiledWindows"], 2);
         assert_eq!(frame_in(&desktop, 1).width, 400);
         assert_eq!(frame_in(&desktop, 4).width, 400);
-        // Rider 2 and Rider 3 remain floating on desk 6 (never inserted into tile tree).
         assert_eq!(
             (frame_in(&desktop, 3).width, frame_in(&desktop, 3).height),
             (320, 220)
@@ -5016,7 +4766,6 @@ mod tests {
                 observed_win(1, "com.mitchellh.ghostty", "Ghostty", 10, 40, 300, 300),
                 observed_win(2, "com.jetbrains.rider", "Rider", 180, 110, 420, 300),
                 observed_win(3, "com.jetbrains.rider", "Rider", 1120, 80, 360, 240),
-                // Minimised/fullscreen/protected float: never moved on speculation.
                 observed_win(4, "com.jetbrains.rider", "Rider", 200, 200, 300, 200),
             ],
             hidden_or_protected: [4].into(),
@@ -5040,7 +4789,6 @@ mod tests {
         let float_on = || Ok(rider_config(true));
         manager.tile(&mut config, float_on);
 
-        // Stale float aborts isolated switch before writing anything and reports why.
         desktop.lock().unwrap().stale.insert(2);
         desktop.lock().unwrap().written.clear();
         assert!(
@@ -5052,8 +4800,6 @@ mod tests {
         assert_eq!(snapshot(&manager)["deskMode"], "isolated");
         desktop.lock().unwrap().stale.clear();
 
-        // The next switch retries after the stale sample. A local refusal on a
-        // float leaves the float put while Ghostty parks and the selection commits.
         desktop.lock().unwrap().unavailable.insert(2);
         manager
             .desk_command("desk-switch", Some("2"), false)
@@ -5072,8 +4818,6 @@ mod tests {
         );
         desktop.lock().unwrap().unavailable.clear();
 
-        // Retry the same selection without resetting the gate. Then park Rider (3)
-        // on Built-in by switching to desk 7. The minimised Rider (4) stays put.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
@@ -5085,8 +4829,6 @@ mod tests {
         assert!(frame_in(&desktop, 3).x >= 1799);
         assert_eq!(frame_in(&desktop, 4), minimised_frame);
 
-        // Hotplug: unplug Built-in display while Rider (3) is parked on it.
-        // Refresh recovers all parked windows onto HISENSE, fitting Rider 3 onto HISENSE.
         let ext_only_displays = json!([isolated_displays()[0]]);
         let ext_only_topology = vec![isolated_topology()[0]];
         obs.lock().unwrap().displays = ext_only_displays;
@@ -5098,7 +4840,6 @@ mod tests {
         assert!(recovered_3.x >= 0 && recovered_3.x + recovered_3.width <= 1000);
         assert_eq!((recovered_3.width, recovered_3.height), (360, 240));
         assert_eq!(frame_in(&desktop, 4), minimised_frame);
-        // Rider (3) keeps its desk 6 membership while Built-in is unplugged.
         assert_eq!(
             manager
                 .state
@@ -5110,8 +4851,6 @@ mod tests {
             "6"
         );
 
-        // Replug Built-in display: desk 6's float (3) rehomes back to Built-in via follow()
-        // retaining its size and staying floating (never tiled).
         obs.lock().unwrap().displays = isolated_displays();
         desktop.lock().unwrap().topology = isolated_topology();
         manager.refresh();
@@ -5122,8 +4861,6 @@ mod tests {
             (360, 240)
         );
 
-        // Now park Ghostty (1) and Rider (2) again to test a parked float that becomes
-        // minimised/protected before switching back to its desk and before recovery.
         manager
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -5134,9 +4871,6 @@ mod tests {
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(rider_parked.x >= 999);
 
-        // User minimises the parked Rider float (2) before switching back to desk 1:
-        // switching back must refuse without moving the minimised float on speculation,
-        // and preserve pending recovery.
         desktop.lock().unwrap().hidden_or_protected.insert(2);
         desktop.lock().unwrap().written.clear();
         assert!(
@@ -5156,8 +4890,6 @@ mod tests {
         );
         assert_eq!(frame_in(&desktop, 2), rider_parked);
 
-        // Recovery returns Ghostty (1) and keeps the minimised Rider (2) pending
-        // in the journal until it can be moved safely.
         desktop.lock().unwrap().written.clear();
         assert!(manager.recover(true).is_err());
         assert!(frame_in(&desktop, 1).x < 999);
@@ -5168,15 +4900,11 @@ mod tests {
         assert_eq!(frame_in(&desktop, 2), rider_parked);
         assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
 
-        // Once Rider (2) is un-minimised, Bring all windows back restores it to its exact
-        // hand-moved frame and clears pending recovery.
         desktop.lock().unwrap().hidden_or_protected.remove(&2);
         manager.recover(true).unwrap();
         assert_eq!(frame_in(&desktop, 2), rider_ext);
         assert_eq!(snapshot(&manager)["deskMode"], "focus");
 
-        // Re-enable management, park Ghostty (1) and Rider (2) again, and test permission loss,
-        // crash replay with ambiguous identity, and Bring all windows back.
         manager.update(|state| {
             state.requested = true;
             state.isolation.reset_gate();
@@ -5193,7 +4921,6 @@ mod tests {
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(frame_in(&desktop, 2).x >= 999);
 
-        // Simulate permission loss: recovery stays pending without moving windows.
         obs.lock().unwrap().permission = false;
         desktop.lock().unwrap().permission_lost = true;
         desktop.lock().unwrap().written.clear();
@@ -5202,21 +4929,15 @@ mod tests {
         assert!(desktop.lock().unwrap().written.is_empty());
         assert!(frame_in(&desktop, 2).x >= 999);
 
-        // Simulate crash replay: a brand-new Manager opens the on-disk journal!
-        // Permission returns, but Rider (2) is temporarily ambiguous/protected (and minimised
-        // before recovery).
         obs.lock().unwrap().permission = true;
         desktop.lock().unwrap().permission_lost = false;
         desktop.lock().unwrap().unavailable.insert(2);
         let restarted = isolated_manager(desktop.clone(), obs.clone(), journal);
-        // Ghostty (1) recovered; Rider (2) stays pending in journal without speculative moves.
         assert!(frame_in(&desktop, 1).x < 999);
         assert!(frame_in(&desktop, 2).x >= 999);
         assert_eq!(snapshot(&restarted)["deskMode"], "recoveryPending");
         assert_eq!(frame_in(&desktop, 4), minimised_frame);
 
-        // Once Rider (2) is available again, Bring all windows back restores it to its exact
-        // hand-moved frame and clears pending recovery.
         desktop.lock().unwrap().unavailable.clear();
         restarted.recover(true).unwrap();
         assert_eq!(frame_in(&desktop, 2), rider_ext);
@@ -5320,7 +5041,6 @@ mod tests {
         });
         manager.tile(&mut Default::default(), || Ok(Default::default()));
 
-        // Move Code -> Docs -> Code so back history is Docs.
         manager.desk_command("desk-next", None, true).unwrap();
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Docs");
@@ -5328,14 +5048,12 @@ mod tests {
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Code");
 
-        // Clear recorded desktop calls before hitting the first boundary.
         focus_calls.lock().unwrap().clear();
         raise_calls.lock().unwrap().clear();
         moves.lock().unwrap().clear();
         let before_snap = snapshot(&manager);
         let before_hook = manager.hook_focus().focused().unwrap();
 
-        // First end: successful no-op.
         assert_eq!(manager.desk_command("desk-previous", None, true), Ok(()));
         assert!(events.try_recv().is_err(), "no-op must not wake hooks");
         assert!(focus_calls.lock().unwrap().is_empty());
@@ -5351,12 +5069,10 @@ mod tests {
             before_hook
         );
 
-        // Back history is preserved: desk-back still returns to Docs.
         manager.desk_command("desk-back", None, false).unwrap();
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Docs");
 
-        // Step to the last desk (Notes on int) and hit the far boundary.
         manager.desk_command("desk-next", None, true).unwrap();
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Notes");
@@ -5374,14 +5090,11 @@ mod tests {
         assert_eq!(snapshot(&manager), end_snap);
         assert_eq!(manager.hook_focus().focused().unwrap(), end_hook);
 
-        // Wrapping without --no-wrap still wraps from Notes to Code.
         manager.desk_command("desk-next", None, false).unwrap();
         assert!(matches!(events.try_recv(), Ok(Event::Wake)));
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Code");
     }
 
-    /// A manager whose Workspaces come from a real configuration folder, as
-    /// the app's are, with its parked-window journal in the local folder.
     struct EditorSetup {
         _dirs: [tempfile::TempDir; 4],
         runtime: Arc<crate::runtime::RuntimeState>,
@@ -5495,7 +5208,6 @@ mod tests {
             .unwrap();
         assert!(setup.parked(1) && setup.parked(2));
 
-        // A rename carries the parked windows, membership and selection.
         setup
             .edit(editor::Edit::Rename {
                 name: "Code".into(),
@@ -5521,7 +5233,6 @@ mod tests {
                 .contains("\"Review\"")
         );
 
-        // Recovery that cannot run stops the removal before anything is written.
         let before = setup.tiling();
         setup.manager.update(|state| {
             state.observation.permission = false;
@@ -5564,7 +5275,6 @@ mod tests {
         assert!(setup.parked(1) && setup.parked(2));
         let before = setup.tiling();
 
-        // tiling.toml is written, the journal fails, and so does undoing.
         crate::runtime::config::fail_durable_writes(Some((2, usize::MAX)));
         assert!(
             setup
@@ -5587,11 +5297,9 @@ mod tests {
                 .contains("couldn't finish or undo")
         );
 
-        // Bring all windows back restores them by identity.
         setup.manager.recover(true).unwrap();
         assert!(!setup.parked(1) && !setup.parked(2));
 
-        // Once files can be written, the next read undoes the edit.
         crate::runtime::config::fail_durable_writes(None);
         setup.manager.refresh();
         assert!(!setup.manager.state.lock().unwrap().workspace_edit_pending);
@@ -5633,7 +5341,6 @@ mod tests {
         );
         assert!(right.x + right.width <= 1000);
 
-        // Starting with none behaves the same.
         let empty = EditorSetup::new("version = 1\n[workspaces]\nnamed = []\n", two_windows());
         empty.manager.tile(&mut config, || Ok(Default::default()));
         assert_eq!(snapshot(&empty.manager)["tiledWindows"], 2);
@@ -5694,7 +5401,6 @@ mod tests {
         assert_eq!(actions("Code"), None);
         assert_eq!(results()["Review"]["enter"][0]["ok"], true);
         assert!(results().get("Code").is_none());
-        // The renamed Workspace stays the settled one, so nothing runs.
         setup
             .manager
             .tile(&mut Default::default(), || Ok(Default::default()));
@@ -5717,7 +5423,6 @@ mod tests {
         assert!(setup.manager.action_settle_at().is_none());
     }
 
-    /// A desktop with one window on each of `two_displays`.
     struct ActionDesktop {
         focused: Arc<Mutex<crate::tiling::WindowId>>,
     }
@@ -5752,7 +5457,6 @@ mod tests {
         fn apply(&mut self, _: &[crate::tiling::Move]) {}
     }
 
-    /// A tiling manager with `named` Workspaces and a 300 ms action debounce.
     fn action_manager(named: Value) -> Arc<Manager> {
         let config = desks::Config::parse(Some(&named)).unwrap();
         let mut manager = Manager::with_config(
@@ -5781,7 +5485,6 @@ mod tests {
         }
     }
 
-    /// Switches to `name` as a person would and lets the switch settle.
     fn settle_switch(manager: &Manager, name: &str) {
         manager
             .desk_command("desk-switch", Some(name), false)
@@ -5790,8 +5493,6 @@ mod tests {
         manager.poll_actions(settle);
     }
 
-    /// Executors that log each action on a channel instead of running it.
-    /// A command runs `script` through `command`, which can block or switch.
     fn logged_executors(
         log: std::sync::mpsc::Sender<String>,
         command: impl Fn(&str) + Send + Sync + 'static,
@@ -5880,28 +5581,23 @@ mod tests {
         });
         let manager = action_manager(named);
 
-        // Bench runner that simulates a Bench whose landingWorkspace switches to Notes!
         let (bench_tx, bench_rx) = mpsc::channel::<String>();
         let bench_tx = Mutex::new(bench_tx);
         let bench_mgr = Arc::downgrade(&manager);
         manager.init_action_runner(move |name: &str, done| {
             bench_tx.lock().unwrap().send(name.to_owned()).unwrap();
             let manager = bench_mgr.upgrade().unwrap();
-            // Simulates `select_bench_desk("Notes")` called by Bench switch.
             manager.desk_action("desk-switch", Some("Notes"), true, |_| Ok(None))?;
             done();
             Ok(())
         });
         let wait_idle = |manager: &Arc<Manager>| wait_for_actions(manager);
 
-        // The first tick set the baseline ("Code") and runs NO actions.
-
         assert!(manager.action_settle_at().is_none());
         manager.poll_actions(Instant::now() + Duration::from_secs(1));
         wait_idle(&manager);
         assert!(!log_file.exists());
 
-        // Switching while paused runs NOTHING (not even after 300ms or after resume).
         manager.pause(true);
         manager
             .desk_command("desk-switch", Some("Transient"), false)
@@ -5911,21 +5607,17 @@ mod tests {
         wait_idle(&manager);
         assert!(!log_file.exists());
 
-        // Resume on Transient -> re-baselines to Transient without running actions.
         manager.pause(false);
         manager.tile(&mut Default::default(), || Ok(Default::default()));
         assert!(manager.action_settle_at().is_none());
 
-        // Switch Transient -> Code and settle.
         manager
             .desk_command("desk-switch", Some("Code"), false)
             .unwrap();
         let settle = manager.action_settle_at().unwrap();
-        // Before 300ms: nothing runs.
         manager.poll_actions(settle - Duration::from_millis(1));
         wait_idle(&manager);
         assert!(!log_file.exists());
-        // At 300ms: leave Transient, then enter Code.
         manager.poll_actions(settle);
         wait_idle(&manager);
         assert_eq!(
@@ -5934,10 +5626,6 @@ mod tests {
         );
         std::fs::remove_file(&log_file).unwrap();
 
-        // Rapid switches Code -> Transient -> Mail within 300 ms:
-        // Transient is skipped; Code's leave runs before Mail's enter;
-        // Mail's first command fails (exit 42), does NOT stop Bench "Inbox zero" or the 3rd command;
-        // Bench "Inbox zero" switches Workspace to Notes, which must NOT trigger Mail's leave or Notes's enter!
         manager
             .desk_command("desk-switch", Some("Transient"), false)
             .unwrap();
@@ -5952,7 +5640,6 @@ mod tests {
         );
         wait_idle(&manager);
 
-        // Even after ticking and advancing past debounce on Notes, no re-entry actions fire!
         manager.tile(&mut Default::default(), || Ok(Default::default()));
         assert!(manager.action_settle_at().is_none());
         manager.poll_actions(Instant::now() + Duration::from_secs(1));
@@ -5963,7 +5650,6 @@ mod tests {
             "leave:Code\nenter:Mail:Code:Mail\n"
         );
 
-        // Verify per-row results were recorded for both failing and succeeding actions.
         let results = {
             let state = manager.state.lock().unwrap();
             manager
@@ -5980,7 +5666,6 @@ mod tests {
         assert_eq!(results["Mail"]["enter"][1]["message"], "Switched");
         assert_eq!(results["Mail"]["enter"][2]["ok"], true);
 
-        // A subsequent real user switch from Notes -> Code runs Notes's leave and Code's enter!
         std::fs::remove_file(&log_file).unwrap();
         manager
             .desk_command("desk-switch", Some("Code"), false)
@@ -6052,7 +5737,6 @@ mod tests {
         assert_eq!(results["Mail"]["enter"][2], Value::Null);
         assert_eq!(results["Mail"]["enter"][3], Value::Null);
 
-        // Turning management off works the same way.
         manager.pause(false);
         manager.tile(&mut Default::default(), || Ok(Default::default()));
         settle_switch(&manager, "Code");
@@ -6089,13 +5773,11 @@ mod tests {
         let switch_manager = Arc::downgrade(&manager);
         manager.init_action_runner_with(
             move |_: &str, done| {
-                // The Bench lands on Notes, then outlives the 60-second wait.
                 let manager = bench_manager.upgrade().unwrap();
                 manager.desk_action("desk-switch", Some("Notes"), true, |_| Ok(None))?;
                 *bench_done.lock().unwrap() = Some(done);
                 Err("The Bench switch did not finish within 60 seconds.".into())
             },
-            // `nimble workspace-switch Mail` run by a command action.
             logged_executors(log_tx, move |script| {
                 if let Some(target) = script.strip_prefix("switch ") {
                     let manager = switch_manager.upgrade().unwrap();
@@ -6112,15 +5794,12 @@ mod tests {
             wait_for_actions(manager);
         };
 
-        // Code's command switches to Mail; Mail's actions don't run.
         settle_switch(&manager, "Code");
         wait_for_actions(&manager);
         quiet_poll(&manager);
         assert_eq!(manager.hook_focus().focused().unwrap().desk, "Mail");
         assert_eq!(log.try_iter().collect::<Vec<_>>(), ["cmd:switch Mail"]);
 
-        // A Bench action that lands on Notes and times out keeps actions quiet
-        // until the switch really finishes.
         settle_switch(&manager, "Inbox");
         wait_for_actions(&manager);
         quiet_poll(&manager);
@@ -6140,7 +5819,6 @@ mod tests {
         quiet_poll(&manager);
         assert!(log.try_recv().is_err());
 
-        // Afterwards, a switch you make runs its actions again.
         settle_switch(&manager, "Notes");
         wait_for_actions(&manager);
         assert_eq!(log.try_iter().collect::<Vec<_>>(), ["cmd:enter Notes"]);
@@ -6189,7 +5867,6 @@ mod tests {
         let broken = || Err("tiling.toml has a mistake.".to_string());
         let mut config = crate::tiling::TilingConfig::default();
 
-        // No last good copy: nothing is placed, and the status says why.
         manager.tile(&mut config, broken);
         assert!(desktop.lock().unwrap().written.is_empty());
         let status = snapshot(&manager);
@@ -6210,7 +5887,6 @@ mod tests {
         );
         assert!(desktop.lock().unwrap().written.is_empty());
 
-        // A last good copy excluding Grab-it: Ghostty tiles, Grab-it stays put.
         *last_good.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "inner": 0,
             "outer": 0,
@@ -6265,7 +5941,6 @@ mod tests {
             Err("tiling.toml has a mistake.".into());
         let file = Arc::new(Mutex::new(older.clone()));
         let reader = file.clone();
-        // The last good copy was never refreshed past the older rules.
         let manager = Manager::with_config(
             || Observation {
                 supported: true,
@@ -6287,12 +5962,10 @@ mod tests {
         let mut config = crate::tiling::TilingConfig::default();
         let read = || file.lock().unwrap().clone();
 
-        // Read the older rules, then the newer ones excluding Grab-it.
         manager.tile(&mut config, read);
         *file.lock().unwrap() = newer;
         manager.tile(&mut config, read);
 
-        // The file breaks before anything refreshes its last good copy.
         *file.lock().unwrap() = broken;
         desktop.lock().unwrap().windows.push(observed_win(
             2,
@@ -6418,8 +6091,6 @@ mod tests {
                 manager.complete_command(Ok(()), None);
                 assert_eq!(snapshot(&manager)["shortcutError"], reason);
                 if action == Action::Reload {
-                    // The loop first sees the same bad settings and then a fixed
-                    // file without any further reload command.
                     assert_eq!(
                         keys.sync(&manager, &config, shortcuts::Scope::All),
                         Err(reason.clone())
@@ -6429,7 +6100,6 @@ mod tests {
                     keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
                     assert_eq!(snapshot(&manager)["shortcutError"], clash);
                 } else {
-                    // Restoring direct keys says nothing about the failed service entry.
                     keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
                     let status = snapshot(&manager);
                     let warning = status["shortcutError"].as_str().unwrap();
@@ -6696,8 +6366,6 @@ mod tests {
         assert!(desktop.lock().unwrap().written.is_empty());
         drop(state);
 
-        // Sending back to the other display's inactive Workspace is a
-        // transfer, so it must not be reassigned to the Workspace shown there.
         manager.desk_command("desk-send", Some("2"), false).unwrap();
         manager.tile(&mut config, read);
         let view = manager.state.lock().unwrap().desks.view(&screens);
@@ -6765,16 +6433,12 @@ mod tests {
 
         let mut config = tiling_state.lock().unwrap().clone();
         manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
-        // Park Workspace 1 (both Ghostty 1 and floating Grab-it 2) by switching to Workspace 2.
         manager
             .desk_command("desk-switch", Some("2"), false)
             .unwrap();
         assert!(frame_in(&desktop, 1).x >= 999);
         assert!(frame_in(&desktop, 2).x >= 999);
 
-        // Case 1: Exclude Grab-it while it is parked AND blocked (minimised/protected).
-        // Nimble must report pending recovery and list it in pendingExclusionReleases without
-        // dropping the journal entry or issuing a speculative move.
         desktop.lock().unwrap().hidden_or_protected.insert(2);
         desktop.lock().unwrap().written.clear();
         *tiling_state.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
@@ -6796,16 +6460,12 @@ mod tests {
         assert_eq!(pending[0]["workspace"], "1");
         assert!(frame_in(&desktop, 1).x >= 999);
 
-        // A blocked release isn't retried every tick: nothing changed, so
-        // the next ticks leave the window alone and keep reporting it.
         let attempts = desktop.lock().unwrap().written.len();
         manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
         manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
         assert_eq!(desktop.lock().unwrap().written.len(), attempts);
         assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
 
-        // Case 2: Once Grab-it is un-minimised, Try again returns it to a verified
-        // reachable frame and releases ownership of Grab-it while keeping Ghostty (1) parked.
         desktop.lock().unwrap().hidden_or_protected.remove(&2);
         manager.tile(&mut config, || Ok(tiling_state.lock().unwrap().clone()));
         assert!(
@@ -6827,8 +6487,6 @@ mod tests {
             0
         );
 
-        // Case 3: Excluded Grab-it participates in Workspace focus and membership.
-        // Ordinary window commands and saved Bench placement still leave it alone.
         manager
             .desk_command("desk-switch", Some("1"), false)
             .unwrap();
@@ -6872,7 +6530,6 @@ mod tests {
         assert_eq!(desktop.lock().unwrap().focused, Some(2));
 
         desktop.lock().unwrap().written.clear();
-        // A key handled with the loop's older settings still sees the new rule.
         let stale = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "inner": 0,
             "outer": 0,
@@ -6885,7 +6542,6 @@ mod tests {
         );
         assert!(desktop.lock().unwrap().written.is_empty());
 
-        // bench_frame refuses excluded window 2 without invoking place().
         let placed = std::cell::Cell::new(false);
         let bench_err = manager
             .bench_frame(
@@ -6899,8 +6555,6 @@ mod tests {
         assert_eq!(bench_err, "Excluded · not positioned");
         assert!(!placed.get());
 
-        // A mixed transfer from excluded focus keeps Grab-it floating and fits
-        // its frame to the destination; a subsequent tick leaves that frame alone.
         manager
             .desk_command("desk-move-all-then-switch", Some("6"), false)
             .unwrap();
@@ -6926,9 +6580,6 @@ mod tests {
             .unwrap();
         assert_eq!(frame_in(&desktop, 2), grabit_initial);
 
-        // Case 4: Mandatory journal recovery never suppresses recovering a parked excluded window.
-        // Re-park Grab-it by removing exclude, parking it on Workspace 2, then adding exclude back
-        // while blocked, then unblocking and running mandatory recover(true).
         *tiling_state.lock().unwrap() = crate::tiling::TilingConfig::from_namespace(Some(&json!({
             "inner": 0,
             "outer": 0,

@@ -28,10 +28,8 @@ import { useLanded } from "./workspace/useLanded";
 import { WorkspacesContext, useWorkspaceStore } from "./workspace/useWorkspaces";
 import WorkspacePage from "./workspace/WorkspacePage";
 
-/** The toolbar's places, left to right; a view slides in from the side it sits on. */
 const ORDER: View[] = ["live-workspaces", "workspaces", "leaders", "focus", "bar"];
 
-/** The main window: a toolbar, Benches, Leader Cuts, Focus or the Bar, and Settings in a dialog. */
 function App() {
   const [host, setHost] = useState<Host>({ platform: "macos", wayland: false });
   const workspaces = useWorkspaceStore();
@@ -40,9 +38,6 @@ function App() {
   const [view, setView] = useState<View>(() => ORDER.find((view) => view === remembered("nimble.view")) ?? "live-workspaces");
   const [from, setFrom] = useState(0);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
-  // Setup opens on a computer that has not finished or skipped it, even when
-  // the folder already has files (a linked dotfiles folder is not new). What
-  // exists is noted once, when it opens, so a step never vanishes mid-setup.
   const [setup, setSetup] = useState<SetupExisting | null>(null);
   const [setupDecided, setSetupDecided] = useState(false);
   if (!setupDecided && leaders.config !== null && workspaces.snapshot !== null) {
@@ -59,7 +54,6 @@ function App() {
     workspace({ kind: "displays" }).then((displays) => setHost((current) => ({ ...current, wayland: displays.wayland }))).catch(() => {});
   }, []);
 
-  // ⌘ , on macOS and Ctrl , elsewhere open Settings; with +, - and 0 they change the text size.
   const stepText = textSize.step;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -70,7 +64,6 @@ function App() {
         setSettings((current) => current ?? "general");
         return;
       }
-      // A field recording a key press has it already.
       const step = event.defaultPrevented ? null : textSizeStep(event, macos);
       if (step) {
         event.preventDefault();
@@ -81,7 +74,6 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [host.platform, stepText]);
 
-  // Set while the Workspaces page was opened to show App rules.
   const [startRules, setStartRules] = useState(false);
   const go = useCallback((next: View) => {
     setStartRules(false);
@@ -107,11 +99,9 @@ function App() {
       void stopPage.then((unlisten) => unlisten()).catch(() => {});
     };
   }, [go, host.platform]);
-  // The Bar page exists only on macOS.
   const shown: View = view === "bar" && host.platform !== "macos" ? "live-workspaces" : view;
 
   const openSettings = useCallback((section: SettingsSection = "general") => setSettings(section), []);
-  // Each request opens App rules once, even when the Workspaces page is already showing.
   const [rulesRequest, setRulesRequest] = useState(0);
   const openAppRules = useCallback(() => {
     go("live-workspaces");

@@ -1,8 +1,3 @@
-//! X11 focus tracking for the highlight: the active window from
-//! `_NET_ACTIVE_WINDOW`, its frame from `ConfigureNotify`, and an XShape
-//! cut of the overlay for desktops without a compositor. Wayland sessions
-//! never use the XWayland root.
-
 use std::{
     env,
     sync::{
@@ -48,9 +43,7 @@ x11rb::atom_manager! {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-/// The running tracker's stop flag; `None` while stopped.
 static RUNNING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
-/// The connection `shape_overlay` reuses.
 static SHAPE: Mutex<Option<RustConnection>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -59,7 +52,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// A local X11 display outside a Wayland session.
 fn display() -> Option<String> {
     let wayland = env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
         || env::var("XDG_SESSION_TYPE").is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland"));
@@ -71,8 +63,6 @@ pub(super) fn supported() -> bool {
     display().is_some()
 }
 
-/// Whether a compositing manager owns `_NET_WM_CM_S<screen>`, so the
-/// overlay's transparent page shows through.
 pub(super) fn composited() -> bool {
     let Some(display) = display() else {
         return false;
@@ -121,8 +111,6 @@ pub(super) fn stop() {
     }
 }
 
-/// Cuts the overlay window to the mark it draws, or to nothing, and always
-/// leaves it no input region so clicks pass through.
 pub(super) fn shape_overlay<R: Runtime>(window: &tauri::WebviewWindow<R>, state: &HighlightState) {
     let Ok(handle) = window.window_handle() else {
         return;
@@ -173,7 +161,6 @@ pub(super) fn shape_overlay<R: Runtime>(window: &tauri::WebviewWindow<R>, state:
         })
         .and_then(|_| conn.flush());
     if sent.is_err() {
-        // A broken connection is opened again on the next call.
         *shared = None;
     }
 }
@@ -186,9 +173,6 @@ fn clamp_u16(value: u32) -> u16 {
     value.min(u32::from(u16::MAX)) as u16
 }
 
-/// The four bands of a ring `thickness` wide inside `rect`, as
-/// `(x, y, width, height)` in whole pixels. A ring that would fill the
-/// rectangle is the rectangle itself; an empty one is nothing.
 pub(crate) fn ring_rectangles(rect: Rect, thickness: f64) -> Vec<(i32, i32, u32, u32)> {
     let x = rect.x.floor() as i32;
     let y = rect.y.floor() as i32;
@@ -211,15 +195,10 @@ pub(crate) fn ring_rectangles(rect: Rect, thickness: f64) -> Vec<(i32, i32, u32,
     ]
 }
 
-/// The tab the Tag mark draws above the window, in CSS pixels: its gap from
-/// the box's left edge inside the border, its width and its height
-/// (`.hl-tab` in `focus.css`).
 const TAB_LEFT: f64 = 14.0;
 const TAB_WIDTH: f64 = 34.0;
 const TAB_HEIGHT: f64 = 6.0;
 
-/// How far the mark's box sits outside the window's edge, as `Mark.tsx`'s
-/// `offset` places it.
 fn offset(settings: &HighlightSettings) -> f64 {
     let width = f64::from(settings.width);
     match settings.placement {
@@ -229,10 +208,6 @@ fn offset(settings: &HighlightSettings) -> f64 {
     }
 }
 
-/// The physical rectangles a solid (uncomposited) mark paints around
-/// `rect`, given in the overlay's CSS pixels: the same box and border
-/// `Mark.tsx` draws, scaled by `scale`. Without a compositor there is no
-/// glow or dimming, so Aura is its solid border too.
 pub(crate) fn mark_rectangles(
     rect: Rect,
     settings: &HighlightSettings,
@@ -271,8 +246,6 @@ pub(crate) fn mark_rectangles(
     rectangles
 }
 
-/// The Corners mark's four brackets in physical pixels: each arm is
-/// `clamp(12px, 14%, 28px)` of the box side long, as `.hl-c` draws it.
 pub(crate) fn corner_rectangles(
     boxed: Rect,
     thickness: f64,
@@ -289,8 +262,6 @@ pub(crate) fn corner_rectangles(
     let bottom = (boxed.y + boxed.height).ceil();
     let r = |x: f64, y: f64, w: f64, h: f64| (x as i32, y as i32, w as u32, h as u32);
     vec![
-        // Top left, top right, bottom left, bottom right: an arm along the
-        // top or bottom edge, then one down or up the side.
         r(left, top, across, band),
         r(left, top, band, down),
         r(right - across, top, across, band),
@@ -302,8 +273,6 @@ pub(crate) fn corner_rectangles(
     ]
 }
 
-/// When a move or resize of the focused window counts as a drag: from the
-/// first change until [`Drag::QUIET`] passes without one.
 #[derive(Debug, Default)]
 pub(crate) struct Drag {
     last: Option<Instant>,
@@ -312,15 +281,12 @@ pub(crate) struct Drag {
 impl Drag {
     const QUIET: Duration = Duration::from_millis(250);
 
-    /// The window moved or resized; `Some(true)` when a drag starts.
     pub(crate) fn moved(&mut self, now: Instant) -> Option<bool> {
         let started = self.last.is_none();
         self.last = Some(now);
         started.then_some(true)
     }
 
-    /// Checked often; `Some(false)` once the window has been still long
-    /// enough to end the drag.
     pub(crate) fn tick(&mut self, now: Instant) -> Option<bool> {
         let last = self.last?;
         (now.duration_since(last) >= Self::QUIET).then(|| {
@@ -329,20 +295,15 @@ impl Drag {
         })
     }
 
-    /// Focus moved to another window: any drag is over at once.
     pub(crate) fn reset(&mut self) -> Option<bool> {
         self.last.take().map(|_| false)
     }
 }
 
-/// Whether a window's `_NET_WM_WINDOW_TYPE` makes it a dialog, such as a
-/// prompt or a file picker: those get no mark.
 pub(crate) fn dialog(types: &[u32], dialog: u32) -> bool {
     types.contains(&dialog)
 }
 
-/// The application class in `WM_CLASS`, which holds the instance and the
-/// class, each nul-terminated.
 pub(crate) fn wm_class(value: &[u8]) -> String {
     let mut parts = value
         .split(|byte| *byte == 0)
@@ -356,7 +317,6 @@ struct Tracker {
     conn: RustConnection,
     root: Window,
     atoms: Atoms,
-    /// The active client window and the top-level frame that holds it.
     active: Option<(Window, Window)>,
     last: Option<Option<Focused>>,
     drag: Drag,
@@ -441,7 +401,6 @@ impl Tracker {
             .map_or_else(Vec::new, |reply| reply.value)
     }
 
-    /// The child of the root that holds `window`: the window manager's frame.
     fn frame_of(&self, window: Window) -> Window {
         let mut current = window;
         for _ in 0..16 {
@@ -482,7 +441,6 @@ impl Tracker {
         if next != self.active {
             self.unwatch();
             if let Some((client, frame)) = next {
-                // A window that closed between the read and here is skipped.
                 let _ = self.conn.change_window_attributes(
                     client,
                     &ChangeWindowAttributesAux::new()
@@ -541,7 +499,6 @@ impl Tracker {
         }
         let class = self.text(client, AtomEnum::WM_CLASS.into(), AtomEnum::STRING.into());
         Some(Focused {
-            // Physical root pixels; the highlight converts them per display.
             rect: Rect {
                 x: f64::from(physical.0),
                 y: f64::from(physical.1),
@@ -562,7 +519,6 @@ impl Tracker {
 
     fn send<R: Runtime>(&mut self, app: &AppHandle<R>) {
         let focused = self.focused();
-        // The same window at a new place or size is being moved or resized.
         if let (Some(Some(before)), Some(now)) = (self.last.as_ref(), focused.as_ref())
             && before.window == now.window
             && before.rect != now.rect
@@ -635,7 +591,6 @@ mod tests {
                 (1000, 100, 8, 600),
             ]
         );
-        // Inside sits on the window's own edge; centre straddles it.
         assert_eq!(
             mark_rectangles(window, &frame(Placement::Inside, Mark::Frame), 1.0)[0],
             (100, 50, 400, 4)
@@ -653,7 +608,6 @@ mod tests {
         assert_eq!(tag.len(), 5);
         assert_eq!(tag[4], (114, 40, 34, 6));
         assert!(mark_rectangles(window, &frame(Placement::Outside, Mark::None), 1.0).is_empty());
-        // Corners cut only the brackets, never the ring between them.
         let corners = mark_rectangles(window, &frame(Placement::Outside, Mark::Corners), 1.0);
         assert_eq!(corners.len(), 8);
         let ring = mark_rectangles(window, &frame(Placement::Outside, Mark::Frame), 1.0);

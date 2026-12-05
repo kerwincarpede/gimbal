@@ -1,5 +1,3 @@
-//! Installation-local opt-in; never read from or exported with configuration.
-
 use std::path::Path;
 
 const FILE: &str = "resume-window-management-at-login.json";

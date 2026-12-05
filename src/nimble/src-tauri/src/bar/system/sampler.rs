@@ -1,5 +1,3 @@
-//! Sample bookkeeping shared by the macOS worker and tests.
-
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -10,7 +8,6 @@ use super::{CoreCounts, Detail, MemoryBreakdown, MemoryReading, Pressure, Readin
 const HISTORY_LENGTH: usize = 30;
 const INTERVAL: Duration = Duration::from_secs(2);
 const HISTORY_WINDOW: Duration = Duration::from_secs(60);
-// Allow one extra interval for a fresh CPU delta after the baseline resets.
 const HEADLINE_LIFETIME: Duration = INTERVAL.saturating_mul(2);
 
 #[derive(Clone, Copy)]
@@ -45,7 +42,6 @@ pub(super) struct DetailSample {
     pub swap: Option<Swap>,
 }
 
-/// Changed bar percentages and updates only shown in an open System panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::bar) struct Changes {
     pub cpu: bool,
@@ -56,7 +52,6 @@ pub(in crate::bar) struct Changes {
 #[derive(Default)]
 struct State {
     visible: bool,
-    /// Separates visible runs even if a hide and show happen during one read.
     session: u64,
     next_sample: Duration,
     detail_open: bool,
@@ -69,7 +64,6 @@ struct State {
     cpu_history: VecDeque<(Duration, u8)>,
     memory_history: VecDeque<(Duration, u8)>,
     detail: Option<Detail>,
-    // Carry expiry notifications from a cache read forward to other bars.
     expired_on_read: Changes,
 }
 
@@ -328,7 +322,6 @@ impl Sampler {
             state.next_sample = now + INTERVAL;
             (state.session, state.detail_session, state.detail_open)
         };
-        // Keep the native read off the main thread and outside the state lock.
         let mut sample = read(detail_open);
         let mut state = self.state.lock().unwrap();
         if state.session != session {
@@ -413,7 +406,6 @@ mod tests {
         assert!(sampler.sample(at(0), &mut read).is_none());
         assert_eq!(sampler.current(at(0)).cpu_percent, None);
 
-        // One core advanced 20 ticks and the other 80, with 20 busy ticks total.
         let changes = sampler.sample(at(2), &mut read).unwrap();
         let reading = sampler.current(at(2));
         assert_eq!(reading.cpu_percent, Some(20));
@@ -711,8 +703,6 @@ mod tests {
         assert_eq!(returned.cpu_percent, Some(25));
         assert_eq!(returned.memory.unwrap().used_percent, 50);
 
-        // The first tick after showing only establishes a baseline. The next
-        // delta counts the ticks since that baseline.
         assert!(sampler.sample(at(4), |_| with_memory(80, 120)).is_none());
         assert_eq!(sampler.current(at(4)).cpu_history, [25]);
         assert_eq!(sampler.current(at(4)).cpu_percent, Some(25));

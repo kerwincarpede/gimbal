@@ -25,7 +25,6 @@ export function SpeakerIcon({ muted }: { muted: boolean }) {
   );
 }
 
-/** One of the Device panel's three entry points. */
 export function DeviceWidget({ kind, showDate, expanded, onOpen }: {
   kind: DeviceWidgetId;
   showDate: boolean;

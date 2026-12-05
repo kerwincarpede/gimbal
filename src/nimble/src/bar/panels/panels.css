@@ -1,11 +1,7 @@
-/* The studio's panel: a flat, near-opaque surface with a top-lit gradient, a
-   hairline edge and the preset's radius, over native glass on the Glass theme. */
 .bar-panel {
-  /* Matches PANEL_GAP in src-tauri/src/bar/macos.rs. */
   --panel-gap: 6px;
   --panel-duration: 260ms;
   --panel-ease: var(--ease);
-  /* Panel tokens: light ink on Black and dark Glass, dark ink on light Glass. */
   --p-ink: #f6f7f9;
   --p-ink-2: rgb(246 247 249 / 62%);
   --p-line: rgb(255 255 255 / 16%);
@@ -89,7 +85,6 @@
   }
 }
 
-/* While a panel grows in or moves, its content never shows a scrollbar. */
 .bar-panel.bar-panel-moving { overflow: hidden; }
 
 @keyframes bar-panel-grow {
@@ -117,7 +112,6 @@
   from { transform: translateX(4px); opacity: 0; }
 }
 
-/* The content: sections 14 points apart, each with its own hairlines. */
 .bar-panel-body {
   display: grid;
   gap: 14px;
@@ -211,7 +205,6 @@
 .bar-chip[data-level="warning"] { --chip-dot: var(--p-warn); }
 .bar-chip[data-level="critical"] { --chip-dot: var(--p-bad); }
 
-/* A big reading with a small unit, and a few muted words at its right. */
 .bar-hero {
   display: flex;
   align-items: baseline;

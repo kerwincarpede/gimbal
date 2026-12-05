@@ -1,5 +1,4 @@
 .hyper-mark { display: inline-block; flex: none; vertical-align: middle; }
-/* The spark runs from the accent to the signal colour, mixed in OKLCH so the middle passes through orchid and rose rather than grey. */
 .hyper-mark .hm-cool { stop-color: var(--accent); }
 .hyper-mark .hm-orchid { stop-color: color-mix(in oklch, var(--accent) 62%, var(--signal)); }
 .hyper-mark .hm-rose { stop-color: color-mix(in oklch, var(--accent) 30%, var(--signal)); }

@@ -51,7 +51,6 @@ it("follows a panel's scale, clip and opacity, so the glass fades and grows with
   const panel = root.querySelector<HTMLElement>(".bar-panel")!;
   Object.defineProperty(panel, "offsetWidth", { value: 400 });
   Object.defineProperty(panel, "offsetHeight", { value: 300 });
-  // Scaled to 90% around its top-left corner.
   panel.getBoundingClientRect = () => new DOMRect(10, 50, 360, 270);
   expect(glassRects(root, "glass", "black")).toEqual([{ x: 10, y: 50, width: 360, height: 135, radius: 0, topRadius: 0, alpha: 0.4 }]);
   root.remove();
@@ -59,7 +58,6 @@ it("follows a panel's scale, clip and opacity, so the glass fades and grows with
 
 let left = 10;
 let moving = false;
-/** The opening's animations stay in effect after they finish, because they fill. */
 const finishedOpening = { pending: false, playState: "finished" } as Animation;
 const running = { pending: false, playState: "running" } as Animation;
 
@@ -87,7 +85,6 @@ it("reports at most once a frame, only on change, follows a scripted move and cl
   await flush();
   expect(reports()).toEqual([[10]]);
 
-  // A scripted panel move: reported every frame until it stops.
   moving = true;
   act(() => { container.querySelector("main")?.dispatchEvent(new Event(MOTION_EVENT)); });
   left = 40;
@@ -100,7 +97,6 @@ it("reports at most once a frame, only on change, follows a scripted move and cl
   await flush();
   expect(reports()).toEqual([[10], [40], [70], [90]]);
 
-  // At rest, with only the finished opening left, no more frames are asked for.
   expect(frames).toHaveLength(0);
 
   rerender(<Bar theme="black" />);

@@ -26,7 +26,6 @@ const windowsOpen: OpenWindows = {
   ],
 };
 
-/** A backend whose open windows come from `open`; it throws when `open` does. */
 function backend(open: () => OpenWindows = () => windowsOpen) {
   return mockCommands({
     workspace_request: ({ request }) => {
@@ -68,7 +67,6 @@ describe("NewWorkspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Blank/ }));
     expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
-    // Back from the first step returns to the start screen.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("dialog", { name: "How do you want to start?" })).toBeInTheDocument();
     await act(async () => {});
@@ -79,7 +77,6 @@ describe("NewWorkspace", () => {
     backend();
     const { onCreate } = show("blank");
     const name = screen.getByLabelText("Name");
-    // A blank start has no start screen to go back to.
     expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
     expect(create()).toBeDisabled();
     expect(create()).toHaveAttribute("title", "Name this Bench to create it.");
@@ -101,7 +98,6 @@ describe("NewWorkspace", () => {
     expect(tab(/Name/)).toHaveTextContent("Writing");
     expect(footer()).toHaveTextContent("Add something to open first.");
 
-    // The first free colour is picked, and a ring is the default mark.
     const colours = screen.getByRole("radiogroup", { name: "Colour" });
     expect(within(colours).getByRole("radio", { name: "Teal" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(within(colours).getByRole("radio", { name: "Ochre" }));
@@ -111,7 +107,6 @@ describe("NewWorkspace", () => {
     fireEvent.click(within(marks).getByRole("radio", { name: "Diamond" }));
     expect(within(marks).getByRole("radio", { name: "Diamond" })).toHaveAttribute("aria-checked", "true");
 
-    // Enter moves on to What opens.
     fireEvent.keyDown(name, { key: "Enter" });
     expect(screen.getByRole("heading", { name: "What should open?" })).toBeInTheDocument();
     expect(tab(/What opens/)).toHaveTextContent("Nothing yet");
@@ -132,13 +127,11 @@ describe("NewWorkspace", () => {
     expect(footer()).toHaveTextContent("Ready to create");
     expect(create()).toBeEnabled();
 
-    // Removing the only thing blocks creating again.
     fireEvent.click(screen.getByRole("button", { name: "Remove linear.app" }));
     expect(footer()).toHaveTextContent("Add something to open first.");
     fireEvent.click(screen.getByRole("button", { name: /Folder/ }));
     fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "~/Writing" } });
     fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
-    // Closing the adder without adding keeps the list.
     fireEvent.click(screen.getByRole("button", { name: /Command/ }));
     fireEvent.click(within(screen.getByText("Add a command").closest(".adder") as HTMLElement).getByRole("button", { name: "Close" }));
     expect(screen.queryByText("Add a command")).not.toBeInTheDocument();
@@ -194,9 +187,7 @@ describe("NewWorkspace", () => {
     }
     expect(screen.getByLabelText("Capture Workspace and order")).not.toBeChecked();
     expect(boxes[0]).toHaveTextContent("Homepage · Built-in");
-    // A window on a display that is not connected shows no display name.
     expect(boxes[2]).not.toHaveTextContent("·");
-    // Two Figma windows are one thing.
     expect(screen.getByRole("button", { name: "Continue with 2 things" })).toBeEnabled();
 
     fireEvent.click(boxes[2]);
@@ -213,7 +204,6 @@ describe("NewWorkspace", () => {
     expect(tab(/What opens/)).toHaveTextContent("2 things");
     expect(tab(/Arrange windows/)).toHaveTextContent("1 setup · 2 windows");
 
-    // Back from Name returns to the windows, still ticked as they were.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     const again = await screen.findByRole("list", { name: "Open now" });
     expect(within(again).getAllByRole("checkbox").map((box) => box.getAttribute("aria-checked"))).toEqual(["false", "true", "true"]);
@@ -231,7 +221,6 @@ describe("NewWorkspace", () => {
     expect(made?.items.map((item) => item.label)).toEqual(["Figma"]);
     expect(made?.layouts?.[0].placements).toEqual([expect.objectContaining({ title: "Icons", displayId: "d1", rect: { x: 50, y: 0, width: 50, height: 100 } })]);
 
-    // Back from capture goes to the start screen.
     await act(async () => {});
   });
 
@@ -274,7 +263,6 @@ describe("NewWorkspace", () => {
     expect(screen.queryByRole("list", { name: "Open now" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start blank" }));
     expect(screen.getByRole("dialog", { name: "Untitled Bench" })).toBeInTheDocument();
-    // With nothing captured, Back goes to the start screen.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("dialog", { name: "How do you want to start?" })).toBeInTheDocument();
     await act(async () => {});

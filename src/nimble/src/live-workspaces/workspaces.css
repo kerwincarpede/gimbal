@@ -99,7 +99,6 @@
   .ws-strip > div > div { font-size: .9em; }
 }
 
-/* App rules */
 .ar { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .ar .ws-inspector-head { align-items: flex-start; }
 .ar-overlay { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px dashed var(--line-2); border-radius: 10px; background: var(--bg); }

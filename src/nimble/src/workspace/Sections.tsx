@@ -23,7 +23,6 @@ import { ambiguousPlacements, layoutTopologyLabel, mergeCapturedWindows, presetO
 import { canRearrange, plural, targetSummary } from "./profile";
 import { EXCLUDED_LABEL, isExcludedItem, useExcludedApps } from "./rules";
 
-/** The last few launches and rearranges, kept on this computer only. */
 export function Activity({ profileId, version }: { profileId: string; version: number }) {
   const [entries, setEntries] = useState<ActivityEntry[] | null>(null);
   useEffect(() => {
@@ -66,7 +65,6 @@ interface WindowsProps {
   onAdjust: () => void;
 }
 
-/** Thumbnails of each display setup, with Update from what's open and Adjust. */
 export function WindowsSection({ profile, displays, deskNames = null, onChange, onAdjust }: WindowsProps) {
   const { platform, wayland } = useHost();
   const excludedApps = useExcludedApps(platform, profile.items);
@@ -216,7 +214,6 @@ interface CutsProps {
   onShowLeader: (focus: LeaderFocus) => void;
 }
 
-/** The keys that reach this workspace, and Add to Leader Cuts. */
 export function LeaderCutsSection({ profile, onShowLeader }: CutsProps) {
   const { platform, wayland } = useHost();
   const { config, edit } = useLeaders();

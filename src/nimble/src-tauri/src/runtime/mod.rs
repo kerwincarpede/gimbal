@@ -1,12 +1,3 @@
-//! Shared runtime services: portable actions, the configuration store and
-//! the executor. Leader menus and workspace profiles
-//! both build on these; their contracts change only together with their
-//! TypeScript mirrors in `src/runtime/`.
-//!
-//! The page reaches them through the one `runtime_request` command, whose
-//! [`RuntimeRequest`] enum grows a variant per operation, so adding one
-//! never touches `lib.rs`.
-
 pub mod action;
 pub mod code_editor;
 pub mod config;
@@ -31,16 +22,10 @@ use config::{ConfigSnapshot, ConfigStore};
 use executor::{Launcher, RunOutcome, SystemLauncher};
 use permissions::Permission;
 
-/// Announced, with `{ revision }`, whenever the configuration is replaced
-/// by an import, a new folder or an edit made outside Nimble; an outside
-/// edit also names the `file` that changed (such as `leaders`). The page and
-/// leader-owned Rust listen for it.
 pub const CONFIG_CHANGED_EVENT: &str = "runtime://config-changed";
 
-/// The trusted-command list earlier versions kept in the app data folder.
 const RETIRED_TRUST_FILE: &str = "trusted-commands.json";
 
-/// The open configuration store and the folder watch.
 pub struct RuntimeState {
     app_config: PathBuf,
     app_data: PathBuf,
@@ -49,15 +34,10 @@ pub struct RuntimeState {
     watch: Mutex<Option<watch::ConfigWatch>>,
 }
 
-/// Whether a change to `file` (or to every file, for `None`) can change
-/// Nimble's own settings.
 pub fn touches_settings(file: Option<&str>) -> bool {
     file.is_none_or(|f| f == settings::SETTINGS)
 }
 
-/// Applies Nimble's own settings again after `settings.toml` changed: the
-/// text size, menu look, Start at login and Hyper key. Each one changes only
-/// what differs.
 pub fn reapply_settings<R: Runtime>(app: &AppHandle<R>) {
     crate::appearance::reapply(app);
     crate::leader::menu::reapply(app);
@@ -65,8 +45,6 @@ pub fn reapply_settings<R: Runtime>(app: &AppHandle<R>) {
     crate::leader::hyper::reapply(app);
 }
 
-/// Announces a change that may have replaced Nimble's own settings (an
-/// import or a new folder), after applying them again.
 fn settings_changed<R: Runtime>(app: &AppHandle<R>, file: Option<&str>, revision: &str) {
     if touches_settings(file) {
         reapply_settings(app);
@@ -74,20 +52,13 @@ fn settings_changed<R: Runtime>(app: &AppHandle<R>, file: Option<&str>, revision
     announce_change(app, revision);
 }
 
-/// Announces a replaced configuration.
 pub fn announce_change<R: Runtime>(app: &AppHandle<R>, revision: &str) {
     let _ = app.emit(CONFIG_CHANGED_EVENT, json!({ "revision": revision }));
 }
 
-/// Writes the schemas into the local data folder, points the configuration
-/// files at them and watches the configuration folder,
-/// replacing any earlier watch.
-/// A watcher that cannot start leaves the page's focus check as the only
-/// way outside edits are noticed.
 pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<RuntimeState>();
     let folder = state.store().folder().to_path_buf();
-    // Best effort: a schema that cannot be written never stops the app.
     if let Err(error) = schemas::write_schemas(&folder, &schemas::folder(state.workspace_data())) {
         eprintln!("Nimble could not write the configuration schemas: {error}");
     }
@@ -112,15 +83,12 @@ pub fn start_watch<R: Runtime>(app: &AppHandle<R>) {
 }
 
 impl RuntimeState {
-    /// Opens the configuration in the folder the user chose, or
-    /// `~/.config/nimble` (the app's config folder when there is no home).
     pub fn open(app_config: PathBuf, app_data: PathBuf, workspace_data: PathBuf) -> Self {
         let default = config::home_folder()
             .map_or_else(|| app_config.clone(), |home| config::default_folder(&home));
         Self::open_in(app_config, app_data, workspace_data, &default)
     }
 
-    /// Opens the configuration in the folder the user chose, or `default`.
     pub(crate) fn open_in(
         app_config: PathBuf,
         app_data: PathBuf,
@@ -128,7 +96,6 @@ impl RuntimeState {
         default: &Path,
     ) -> Self {
         let folder = config::read_location(&app_config, default);
-        // Commands no longer need trusting; drop the list earlier versions kept.
         let _ = std::fs::remove_file(app_data.join(RETIRED_TRUST_FILE));
         let store = ConfigStore::new(folder).with_local(&workspace_data);
         if let Err(error) = settings::absorb_computers(&store, &app_config, &workspace_data) {
@@ -146,35 +113,26 @@ impl RuntimeState {
         }
     }
 
-    /// The setting `key`; `None` is the default.
     pub fn setting(&self, key: &str) -> Option<Value> {
         settings::resolve(&self.store(), key)
     }
 
-    /// Saves the setting `key` to `settings.toml`.
     pub fn set_setting(&self, key: &str, value: Value) -> Result<String, String> {
         settings::save(&self.store(), key, value).map_err(|e| e.to_string())
     }
 
-    /// The app's own data folder, for state that belongs to this computer
-    /// rather than to the configuration, such as recent activity.
     pub fn data_folder(&self) -> &Path {
         &self.app_data
     }
 
-    /// Local storage for Workspace migration, unfinished Workspace edits and
-    /// parked windows.
     pub(crate) fn workspace_data(&self) -> &Path {
         &self.workspace_data
     }
 
-    /// The fixed app-local folder for diagnostic files.
     pub(crate) fn logs_folder(&self) -> PathBuf {
         self.workspace_data.join("logs")
     }
 
-    /// The `desks` namespace as Nimble uses it, including the Workspaces an
-    /// earlier release implied until they are saved.
     pub(crate) fn desks(&self, store: &ConfigStore, desks: Option<Value>) -> Option<Value> {
         crate::manager::editor::with_implied(store, &self.workspace_data, desks)
     }
@@ -183,7 +141,6 @@ impl RuntimeState {
         self.inner.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// A copy of the configuration store, for reading off the lock.
     pub fn store(&self) -> ConfigStore {
         self.lock().clone()
     }
@@ -200,7 +157,6 @@ impl RuntimeState {
         {
             eprintln!("Nimble could not move computers.toml into settings.toml: {error}");
         }
-        // A folder an earlier release used gets its implied Workspaces written.
         if let Err(error) = crate::manager::editor::seed(&moved, &self.workspace_data) {
             eprintln!("Nimble could not save the earlier Workspaces: {error}");
         }
@@ -209,7 +165,6 @@ impl RuntimeState {
     }
 }
 
-/// Runs a stored action on this platform, on a worker thread.
 pub async fn run_stored(action: Action) -> Result<RunOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
         executor::run(&action, Platform::current(), &SystemLauncher)
@@ -219,9 +174,6 @@ pub async fn run_stored(action: Action) -> Result<RunOutcome, String> {
     .map_err(|e| e.to_string())
 }
 
-/// One request to the shared runtime.
-///
-/// Mirrored by `RuntimeRequest` in `src/runtime/api.ts`.
 #[derive(Debug, Deserialize)]
 #[serde(
     tag = "kind",
@@ -229,79 +181,53 @@ pub async fn run_stored(action: Action) -> Result<RunOutcome, String> {
     rename_all_fields = "camelCase"
 )]
 pub enum RuntimeRequest {
-    /// The platform this build runs on.
     Platform,
-    /// Reads the whole configuration.
     Load,
-    /// Replaces one namespace, if the file is still at `based_on`.
     SaveNamespace {
         namespace: String,
         value: Value,
         based_on: String,
     },
-    /// The file's revision now, to notice edits made outside Nimble.
     Revision,
-    /// Asks for a folder and moves the configuration there.
     ChooseFolder,
-    /// Asks for a zip and replaces every configuration file with its files.
     Import {
         based_on: String,
     },
-    /// Asks for a folder and replaces every configuration file with its files.
     ImportFolder {
         based_on: String,
     },
-    /// Asks where to save, and writes every configuration file into a zip.
     Export,
-    /// The configuration files, whether each exists yet.
     Files,
-    /// Opens one configuration file (such as `leaders`) in the text editor.
     OpenFile {
         file: String,
     },
-    /// A setting, or null for its default.
     Setting {
         key: String,
     },
-    /// Saves a setting in settings.toml.
     SetSetting {
         key: String,
         value: Value,
     },
-    /// Whether Visual Studio Code is installed.
     Vscode,
-    /// Opens the configuration folder in Visual Studio Code.
     OpenFolderInVsCode,
-    /// Renames a v1 Bench file on its existing revision.
     RenameBenchFile {
         based_on: String,
     },
-    /// Whether Nimble starts at login.
     StartAtLogin,
-    /// Turns starting at login on or off.
     SetStartAtLogin {
         enabled: bool,
     },
-    /// Whether this Mac resumes window management at login.
     ResumeWindowManagementAtLogin,
-    /// Saves this Mac’s choice without changing either login or ownership now.
     SetResumeWindowManagementAtLogin {
         enabled: bool,
     },
-    /// Quits Nimble, rather than closing to the background.
     Quit,
-    /// Whether the tray or menu-bar icon could be shown.
     Background,
-    /// Asks for a folder and returns its path, changing nothing.
     PickFolder,
-    /// Opens the configuration folder in the system file manager.
     RevealFolder,
     RevealLogsFolder,
-    /// Whether nothing was ever saved in the configuration folder.
     FirstRun,
-    /// Whether macOS has granted the permissions Nimble uses.
     Permissions,
-    /// Asks the system for a permission and opens the pane that grants it.
     OpenPermission {
         which: Permission,
     },
@@ -311,8 +237,6 @@ fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
-/// Handles one [`RuntimeRequest`]. Off the main thread: Tauri runs async
-/// commands on its worker pool, and dialogs and I/O use blocking tasks.
 #[tauri::command]
 pub async fn runtime_request(app: AppHandle, request: RuntimeRequest) -> Result<Value, String> {
     handle(&app, request).await
@@ -324,7 +248,6 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
         .map_err(|e| e.to_string())
 }
 
-/// Handles one [`RuntimeRequest`] for any runtime, so tests can drive it.
 pub async fn handle<R: Runtime>(
     app: &AppHandle<R>,
     request: RuntimeRequest,
@@ -543,9 +466,6 @@ pub async fn handle<R: Runtime>(
     }
 }
 
-/// One configuration file as Settings lists it.
-///
-/// Mirrored by `ConfigFile` in `src/runtime/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigFileInfo {
@@ -585,9 +505,6 @@ fn files(store: &ConfigStore) -> Vec<ConfigFileInfo> {
         .collect()
 }
 
-/// Opens the configuration file `name` (such as `leaders`) in Visual Studio
-/// Code or the system's text editor, creating it first so a file nothing was saved in can be edited.
-/// Returns the configuration's new revision when it created the file.
 fn open_file(
     store: &ConfigStore,
     name: &str,
@@ -620,8 +537,6 @@ fn open_file(
     Ok(created)
 }
 
-/// Opens `folder` in the file manager, creating it first so a folder
-/// nothing was saved in yet can still be shown.
 fn reveal(folder: &Path, platform: Platform, launcher: &dyn Launcher) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created. {e}"))?;
     let target = Target::Folder {
@@ -762,7 +677,6 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<RuntimeRequest>(request).is_ok());
         }
-        // The in-app code editor and per-computer settings are gone.
         for kind in [
             "readFile",
             "checkFile",

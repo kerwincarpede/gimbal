@@ -6,7 +6,6 @@ import { runtime } from "../runtime/api";
 import { AppPicker } from "../runtime/TargetFields";
 import { addressProblem, newShellCommand, unavailableTargets, type Action, type AppId, type Target } from "../runtime/types";
 
-/** An Add button with the App · Folder · Website · Command menu. */
 export function AddMenu({ onChoose, label = "Add" }: { onChoose: (kind: AddKind) => void; label?: string }) {
   const { platform } = useHost();
   const [open, setOpen] = useState(false);
@@ -45,13 +44,11 @@ export function AddMenu({ onChoose, label = "Add" }: { onChoose: (kind: AddKind)
 
 interface AdderProps {
   kind: AddKind;
-  /** Apps already in the list, shown as added in the picker. */
   taken: AppId[];
   onAdd: (action: Action) => void;
   onClose: () => void;
 }
 
-/** The form for one new thing: an app picker, a folder, an address or a command. */
 export function Adder({ kind, taken, onAdd, onClose }: AdderProps) {
   const { platform } = useHost();
   const ids = useId();
@@ -115,9 +112,7 @@ export function Adder({ kind, taken, onAdd, onClose }: AdderProps) {
       let fallback = url.trim();
       try {
         fallback = new URL(url.trim()).hostname || fallback;
-      } catch {
-        // Keep the address itself as the name.
-      }
+      } catch {}
       add(name.trim() || fallback, { type: "url", url: url.trim() });
     };
     return (

@@ -2,13 +2,11 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { ACTIVATION_EVENT, workspace, type Activation, type WorkspaceSnapshot } from "./api";
 
-/** Follows the backend's activation or layout restore without owning its lifetime. */
 export function useActivation() {
   const [activation, setActivation] = useState<Activation | null>(null);
   const [busy, setBusy] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  // Bumped when a run starts or ends elsewhere, such as from a leader menu.
   const [announced, setAnnounced] = useState(0);
   const running = activation?.state === "running" || activation?.state === "cancelling";
 
@@ -37,8 +35,6 @@ export function useActivation() {
       }
       if (again) timer = setTimeout(() => void refresh(), 250);
     };
-    // The status query is repeated while an item is running. On first
-    // mount it also recovers an activation started before a page reload.
     void refresh();
     return () => {
       current = false;

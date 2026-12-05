@@ -30,16 +30,13 @@ interface Options {
   leaders?: Leader[];
   status?: Partial<LeaderStatus>;
   permissions?: Permissions;
-  /** Throws to make a leader save fail. */
   saveConfig?: (request: Extract<LeaderRequest, { kind: "saveConfig" }>) => void;
   recordTrigger?: () => void;
   openPermission?: () => void;
-  /** Throws to make a permission check fail. */
   checkPermissions?: () => void;
   loadFails?: boolean;
 }
 
-/** The backend first run talks to: leaders, workspaces, permissions and displays. */
 function backend(options: Options = {}) {
   let permissions: Permissions = options.permissions ?? { accessibility: "allowed", inputMonitoring: "needed" };
   let leaderRevision = 1;
@@ -148,22 +145,18 @@ describe("FirstRun", () => {
     expect(screen.getByRole("heading", { name: "Two permissions on macOS" })).toBeInTheDocument();
     expect(screen.getByText("Allowed")).toBeInTheDocument();
     expect(screen.getByText("Not allowed yet")).toBeInTheDocument();
-    // Nothing is asked for until the user clicks.
     expect(requests(calls, "openPermission")).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
     await waitFor(() => expect(screen.getAllByText("Allowed")).toHaveLength(2));
-    // Nothing is still needed, so there's no notice to come back.
     expect(screen.queryByText(/Nimble checks again when you return\./)).not.toBeInTheDocument();
     expect(requests(calls, "openPermission")).toEqual([{ kind: "openPermission", which: "inputMonitoring" }]);
 
-    // Back and forward again.
     next("Back");
     expect(rail("Step 1 of 5: Welcome")).toBeInTheDocument();
     next("Get started");
     next();
 
     expect(rail("Step 3 of 5: Main leader")).toBeInTheDocument();
-    // With no leader yet, the first suggestion is chosen.
     const tap = screen.getByRole("button", { name: /^Tap Right ⌘/ });
     expect(tap).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Main leader: Tap Right ⌘. Click, then press a key." })).toHaveTextContent("Right ⌘");
@@ -297,32 +290,26 @@ describe("FirstRun", () => {
     expect(cap()).toHaveFocus();
     expect(cap()).toHaveTextContent("…");
 
-    // Esc stops listening and turns recording off again.
     fireEvent.keyDown(cap(), { key: "Escape", code: "Escape" });
     expect(cap()).toHaveAccessibleName("Main leader: Tap Right ⌘. Click, then press a key.");
     await waitFor(() => expect(requests(calls, "recordTrigger")).toContainEqual({ kind: "recordTrigger", enabled: false }));
-    // That Esc doesn't close setup.
     expect(sheet()).toBeInTheDocument();
     expect(onDone).not.toHaveBeenCalled();
 
-    // An ordinary letter cannot open a Tap leader.
     fireEvent.click(cap());
     await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
     fireEvent.keyDown(cap(), { key: "k", code: "KeyK" });
     expect(screen.getByRole("alert")).toHaveTextContent("Use Tab, Space, F1 to F19");
     fireEvent.keyDown(cap(), { key: "F20", code: "F20" });
     expect(screen.getByRole("alert")).toHaveTextContent("F20 cannot be captured for Tap or Hold");
-    // A held-down key repeats and is ignored.
     fireEvent.keyDown(cap(), { key: "F5", code: "F5", repeat: true });
     expect(cap()).toHaveAccessibleName(/^Listening/);
     fireEvent.keyDown(cap(), { key: "F5", code: "F5" });
     expect(cap()).toHaveAccessibleName("Main leader: Tap F5. Click, then press a key.");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    // Keys pressed while not listening do nothing.
     fireEvent.keyDown(cap(), { key: "F6", code: "F6" });
     expect(cap()).toHaveAccessibleName("Main leader: Tap F5. Click, then press a key.");
 
-    // A shortcut waits for its main key, and says what to do without one.
     fireEvent.click(screen.getByRole("button", { name: /⌃⌥SpaceShortcut/ }));
     fireEvent.click(cap());
     await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
@@ -331,13 +318,11 @@ describe("FirstRun", () => {
     expect(cap()).toHaveAccessibleName(/^Listening/);
     fireEvent.keyDown(cap(), { key: "Unidentified", code: "Unidentified" });
     expect(screen.getByRole("alert")).toHaveTextContent("Press the main key of the shortcut while holding any modifiers.");
-    // Choosing a suggestion clears the message.
     fireEvent.click(screen.getByRole("button", { name: /⌃⌥SpaceShortcut/ }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.keyDown(cap(), { key: "j", code: "KeyJ", ctrlKey: true });
     expect(cap()).toHaveAccessibleName("Main leader: ⌃J. Click, then press a key.");
 
-    // Leaving the key stops listening.
     fireEvent.click(cap());
     await waitFor(() => expect(cap()).toHaveAccessibleName(/^Listening/));
     fireEvent.blur(cap());
@@ -424,7 +409,6 @@ describe("FirstRun", () => {
     next();
     await waitFor(() => expect(rail("Step 4 of 5: First Bench")).toBeInTheDocument());
 
-    // From what's open now opens the dialog on the capture screen; closing it comes back here.
     fireEvent.click(screen.getByRole("button", { name: /From what's open now/ }));
     expect(screen.getByRole("dialog", { name: "Keep what you have open" })).toBeInTheDocument();
     expect(await screen.findByText(/Capture needs Accessibility\./)).toBeInTheDocument();
@@ -507,7 +491,6 @@ describe("FirstRun", () => {
     expect(screen.getByText(", current step").parentElement).toHaveAttribute("aria-current", "step");
     expect(within(sheet()).getByRole("button", { name: "Get started" })).toHaveFocus();
     expect(screen.getByText("Step 1 of 5")).toBeInTheDocument();
-    // Upcoming steps can't be opened yet.
     expect(within(rail("Step 1 of 5: Welcome")).queryAllByRole("button")).toHaveLength(0);
 
     next("Get started");
@@ -520,7 +503,6 @@ describe("FirstRun", () => {
     fireEvent.click(within(steps).getByRole("button", { name: /^Welcome/ }));
     expect(rail("Step 1 of 5: Welcome")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Welcome to Nimble" })).toHaveFocus();
-    // The step it came from wasn't finished, so it stays ahead.
     expect(within(rail("Step 1 of 5: Welcome")).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(within(rail("Step 1 of 5: Welcome")).getByRole("button", { name: /^Permissions/ }));
     expect(rail("Step 2 of 5: Permissions")).toBeInTheDocument();
@@ -554,7 +536,6 @@ describe("FirstRun", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 
-    // Once nothing is still needed, the notice to come back goes away.
     expect(screen.getByText(/Nimble checks again when you return\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open System Settings for Input Monitoring" }));
     await waitFor(() => expect(screen.getAllByText("Allowed")).toHaveLength(2));
@@ -562,7 +543,6 @@ describe("FirstRun", () => {
     await waitFor(() => expect(screen.queryByText(/Nimble checks again when you return\./)).not.toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Check again" })).not.toBeInTheDocument();
 
-    // Permissions can wait for Settings.
     next();
     expect(rail("Step 3 of 5: Main leader")).toBeInTheDocument();
   });

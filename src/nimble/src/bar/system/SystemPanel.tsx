@@ -7,7 +7,6 @@ import { HistoryChart } from "./HistoryChart";
 import { SystemPanelReading } from "./useSystemReading";
 import "./system-panel.css";
 
-/** The CPU panel's chip, as in the studio: how busy the processor is now. */
 function loadLevel(percent: number): SystemPressure {
   return percent >= 90 ? "critical" : percent >= 70 ? "warning" : "normal";
 }
@@ -25,7 +24,6 @@ function CpuCard({ reading }: { reading: SystemReading | null }) {
   const coreLoad = reading?.detail?.coreLoad ?? [];
   const coreCounts = reading?.detail?.coreCounts;
   const cores = coreLoad.length || (coreCounts ? coreCounts.performance + coreCounts.efficiency : 0);
-  // Performance cores come first, then efficiency; without counts they share one group.
   const split = coreCounts ? Math.min(coreCounts.performance, coreLoad.length) : coreLoad.length;
   const groups = coreCounts
     ? [{ key: "performance", label: "Performance", load: coreLoad.slice(0, split), first: 0 }, { key: "efficiency", label: "Efficiency", load: coreLoad.slice(split), first: split }]
@@ -118,7 +116,6 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
           </div>
         ))}
       </dl>
-      {/* A fixed scale from nothing to all installed memory. */}
       <HistoryChart label="Memory use over the last minute" samples={reading?.memoryHistory ?? []} variant="memory" marks
         scale={[memory ? `${gb.format(memory.totalBytes / BYTES_PER_GB)} GB` : "100%"]}
         describe={(value) => memory ? `${decimal.format(value / 100 * memory.totalBytes / BYTES_PER_GB)} GB` : `${value}%`} />
@@ -173,7 +170,6 @@ function ActivityMonitorFooter() {
   );
 }
 
-/** The CPU chart, cores and the apps using the most CPU. */
 export function CpuPanel() {
   const reading = useContext(SystemPanelReading);
   return (
@@ -202,7 +198,6 @@ function LargestApps({ apps, totalBytes }: { apps: SystemMemoryApp[] | null; tot
   );
 }
 
-/** Used of total, pressure, the breakdown, history and the apps using the most memory. */
 export function MemoryPanel() {
   const reading = useContext(SystemPanelReading);
   return (

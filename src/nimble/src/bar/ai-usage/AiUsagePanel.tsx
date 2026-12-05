@@ -61,7 +61,6 @@ function Provider({ provider, first }: { provider: AiProvider; first: number }) 
   );
 }
 
-/** The Refresh button, or how to add providers, and why a request failed. */
 function useRefresh() {
   const [failure, setFailure] = useState<string | null>(null);
   return {
@@ -77,7 +76,6 @@ function useRefresh() {
   };
 }
 
-/** Shows the shared provider checks for the open panel. */
 export function AiUsagePanel() {
   const usage = useContext(AiUsagePanelContext);
   const { failure, refresh, openPage } = useRefresh();
@@ -86,7 +84,6 @@ export function AiUsagePanel() {
   const providers = [...(usage.providers ?? [])].sort((a, b) => providerRank(a.id) - providerRank(b.id));
   const ages = providers.flatMap((provider) => provider.ageMinutes === null ? [] : [provider.ageMinutes]);
   const shown = providers.some((provider) => provider.limits.length > 0);
-  // Each limit's place in the panel, so its bar grows after the one above.
   const firsts = providers.map((_, at) => providers.slice(0, at).reduce((count, other) => count + other.limits.length, 0));
   return (
     <>

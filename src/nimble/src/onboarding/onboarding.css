@@ -1,4 +1,3 @@
-/* First-run setup: a large dialog over the window with a step list. */
 .dlg.ob { width: min(880px, 100%); height: min(700px, 100%); }
 .ob-steps { flex: none; list-style: none; margin: 0; padding: 0 20px 12px; display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .ob-step { flex: 1 1 0; min-width: 0; }

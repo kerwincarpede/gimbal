@@ -81,7 +81,6 @@ function navigate(event: KeyboardEvent<HTMLDivElement>) {
   }
 }
 
-/** Shows one horizontally scrollable row of Workspace layouts per display. */
 export function Overview({ data, displayId, onSwitch }: {
   data: BarOverview | null;
   displayId: string;

@@ -20,7 +20,6 @@ function GlyphStrip({ rows, row }: { rows: ReactNode; row: number }) {
   );
 }
 
-/** Reuses painted tabular glyphs instead of asking WebKit to repaint changed text. */
 function PercentGlyphs({ percent }: { percent: number | null }) {
   const paddedDigits = (percent === null ? "" : String(percent)).padStart(3, " ");
   return (
@@ -31,7 +30,6 @@ function PercentGlyphs({ percent }: { percent: number | null }) {
   );
 }
 
-/** Shares one subscription without re-rendering the Workspace controls on each reading. */
 export function SystemReadings({ children }: { children: ReactNode }) {
   const reading = useSystemReading();
   return (
@@ -43,7 +41,6 @@ export function SystemReadings({ children }: { children: ReactNode }) {
   );
 }
 
-/** A compact percentage with an icon that stays legible in the rail. */
 export function SystemWidget({ kind, iconOnly, expanded, onClick }: {
   kind: "cpu" | "memory";
   iconOnly: boolean;
@@ -52,7 +49,6 @@ export function SystemWidget({ kind, iconOnly, expanded, onClick }: {
 }) {
   const percent = useContext(kind === "cpu" ? CpuPercent : MemoryPercent);
   const label = kind === "cpu" ? "CPU" : "Memory";
-  // An icon-only reading gets no updates, so it names only its panel.
   const description = iconOnly ? label : percent === null ? `${label} unavailable` : `${label}: ${percent}%`;
   return (
     <button type="button" className={`bar-slot bar-system-reading bar-system-${kind}`} aria-label={description}

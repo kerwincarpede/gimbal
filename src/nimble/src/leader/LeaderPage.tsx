@@ -28,7 +28,6 @@ import { openConfigFile } from "../runtime/editor";
 import FileText from "../app/FileText";
 import "./leader.css";
 
-/** Where to open Leader Cuts: a leader, and optionally an item by its keys. */
 export interface LeaderFocus {
   leaderId: string | null;
   keys?: string[];
@@ -40,12 +39,9 @@ const ADD_KINDS: { kind: Kind; title: string; text: string; icon: "app" | "launc
   { kind: "menu", title: "Menu", text: "Holds more items behind one key", icon: "menu" },
 ];
 
-/** Leader Cuts: leaders and the keyboard map on top, the menu tree and the inspector below. */
 export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
   const { platform, wayland } = useHost();
   const { config, saved, status, edit, dirty, recoveredFrom, error } = useLeaders();
-  // A broken leaders.toml refuses every save, so drafts cannot settle; fixing
-  // fixing the file in an editor is the way out.
   const broken = !!recoveredFrom || !!error?.includes("Nimble saves nothing");
   const { profiles } = useWorkspaces();
   const toast = useToast();
@@ -77,7 +73,6 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     return () => document.removeEventListener("mousedown", close);
   }, [addOpen]);
 
-  // ⌫ goes up a level on the map, unless the user is typing or recording a key.
   const depth = useRef(0);
   useEffect(() => {
     depth.current = level.length;
@@ -152,8 +147,6 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       chooseLeader(normalizedNext.id);
       toast(autosave ? `Added ${normalizedNext.name}.` : `Added ${normalizedNext.name}. Save to keep it.`, "info");
     } else {
-      // Only the dialogue's own fields: the menu may have changed underneath
-      // it, such as by a reload after an outside edit.
       const current = leaders.find(({ id }) => id === next.id);
       if (!current) {
         toast(`${dialog?.leader.name || "This leader"} was removed outside Nimble, so your changes to it weren't kept.`, "warn");
@@ -206,7 +199,6 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
     setItems(moved.items);
     if (selected !== "root" && selected.join(" ") === from.join(" ")) select(moved.path);
   };
-  /** Deletes the item on `key` in the map's menu, leaving the selection on its menu. */
   const deleteKey = (key: string) => {
     if (!leader) return;
     const [items, removed] = removeAt(leader.items, [...level, key]);
@@ -228,7 +220,6 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
       toast(`Copied ${labelOf(item)}.`, "info");
     }
   };
-  /** Pastes the clipboard on `key` in the map's menu, replacing what is there, or on its own key or a free one. */
   const pasteKeyAt = (key: string | null) => {
     if (!leader || !clipboard) return;
     const siblings = itemsAt(leader.items, level) ?? [];
@@ -282,7 +273,6 @@ export default function LeaderPage({ focus }: { focus: LeaderFocus | null }) {
 
   const hyperSupported = !wayland && !!status?.hyper?.supported;
   const hyperConfigured = hyperSupported && !!status?.hyper?.enabled;
-  // The Hyper key's own settings, shown on the Hyper shortcuts row rather than a card of their own.
   const hyperKey = hyperConfigured && status?.hyper ? {
     cap: hyperKeyCap(hyperConfigFromStatus(status.hyper).key, platform),
     summary: hyperSummary(status.hyper, platform),

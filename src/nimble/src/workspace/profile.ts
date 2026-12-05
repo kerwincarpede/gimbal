@@ -14,12 +14,10 @@ export const GLYPHS: { shape: GlyphShape; name: string }[] = [
 
 export const COLOURS = ["Slate", "Teal", "Moss", "Ochre", "Brick", "Heather"];
 
-/** A plural phrase: `1 thing`, `4 things`. */
 export function plural(count: number, word: string, many = `${word}s`): string {
   return `${count} ${count === 1 ? word : many}`;
 }
 
-/** The plate colour, 1–6. Profiles made before plates get one from their ID. */
 export function colourOf(profile: Pick<Profile, "id" | "color">): number {
   if (profile.color && profile.color >= 1 && profile.color <= 6) return profile.color;
   let hash = 0;
@@ -27,23 +25,19 @@ export function colourOf(profile: Pick<Profile, "id" | "color">): number {
   return (hash % 6) + 1;
 }
 
-/** The plate shape, a ring unless one was chosen. */
 export function glyphOf(profile: Pick<Profile, "glyph">): GlyphShape {
   return GLYPHS.some(({ shape }) => shape === profile.glyph) ? (profile.glyph as GlyphShape) : "ring";
 }
 
-/** The kind of thing an item opens on `platform`, or null when it is not set up there. */
 export function itemType(item: Action, platform: Platform): Exclude<Target["type"], "unavailable"> | null {
   const target = item.targets[platform];
   return target.type === "unavailable" ? null : target.type;
 }
 
-/** The app ID's text: a bundle ID, an executable path, an AUMID or a desktop-entry ID. */
 export function appIdText(app: AppId): string {
   return app.kind === "exe" ? app.path : app.id;
 }
 
-/** A short summary of what `target` opens, in the mono line under an item. */
 export function targetSummary(target: Target): string {
   switch (target.type) {
     case "unavailable":
@@ -64,7 +58,6 @@ export function targetSummary(target: Target): string {
   }
 }
 
-/** "4 things · 2 display setups", the line under a workspace's name. */
 export function metaLine(profile: Profile, platform: Platform, wayland: boolean): string {
   const setups = (profile.layouts ?? []).filter((layout) => layout.platform === platform).length;
   const windows = platform === "linux" && wayland
@@ -73,12 +66,10 @@ export function metaLine(profile: Profile, platform: Platform, wayland: boolean)
   return [plural(profile.items.length, "thing"), windows].filter(Boolean).join(" · ");
 }
 
-/** Whether Rearrange windows has something to use on this computer. */
 export function canRearrange(profile: Profile, platform: Platform, wayland: boolean): boolean {
   return profileHasLayoutForPlatform(profile, platform, wayland);
 }
 
-/** Why `profile` cannot be saved yet, or null. Mirrors the checks Rust makes. */
 export function profileProblem(profile: Profile): string | null {
   if (!profile.name.trim()) return "Give the Bench a name.";
   if (profile.landingDesk !== undefined && profile.landingDesk !== null && !profile.landingDesk.trim()) {
@@ -106,13 +97,11 @@ export function profileProblem(profile: Profile): string | null {
   return layoutProblem(profile);
 }
 
-/** Whether another workspace already uses `name`, ignoring case and spaces at the ends. */
 export function duplicateName(profiles: Profile[], name: string, exceptId?: string): boolean {
   const wanted = name.trim().toLowerCase();
   return !!wanted && profiles.some(({ id, name: other }) => id !== exceptId && other.trim().toLowerCase() === wanted);
 }
 
-/** `name`, or `name 2`, `name 3`… until no workspace uses it. */
 export function uniqueName(profiles: Profile[], name: string): string {
   if (!duplicateName(profiles, name)) return name;
   for (let n = 2; ; n += 1) {
@@ -121,7 +110,6 @@ export function uniqueName(profiles: Profile[], name: string): string {
   }
 }
 
-/** Removes an item and any placement or rerun reference pointing at it. */
 export function removeProfileItem(profile: Profile, itemId: string): Profile {
   const rerun = profile.rerunOnSwitch?.filter((id) => id !== itemId);
   return {
@@ -132,7 +120,6 @@ export function removeProfileItem(profile: Profile, itemId: string): Profile {
   };
 }
 
-/** Toggles whether a non-app item reruns when switching to `profile`. */
 export function toggleProfileRerun(profile: Profile, itemId: string, enabled: boolean): Profile {
   const current = profile.rerunOnSwitch ?? [];
   const rerunOnSwitch = enabled
@@ -141,7 +128,6 @@ export function toggleProfileRerun(profile: Profile, itemId: string, enabled: bo
   return { ...profile, rerunOnSwitch };
 }
 
-/** A copy with fresh IDs, its layouts and rerun IDs pointing at the copied items. */
 export function duplicateProfile(profile: Profile, profiles: Profile[]): Profile {
   const ids = new Map(profile.items.map((item) => [item.id, crypto.randomUUID()]));
   return {
@@ -161,7 +147,6 @@ export function duplicateProfile(profile: Profile, profiles: Profile[]): Profile
   };
 }
 
-/** Moves the item at `from` to `to`, keeping the rest in order. */
 export function moveItem<T>(items: T[], from: number, to: number): T[] {
   if (from === to || from < 0 || to < 0 || from >= items.length || to >= items.length) return items;
   const next = [...items];
@@ -170,7 +155,6 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
-/** The app IDs a list of items opens on `platform`. */
 export function appsOf(items: Action[], platform: Platform): AppId[] {
   return items.flatMap((item) => {
     const target = item.targets[platform];
@@ -180,7 +164,6 @@ export function appsOf(items: Action[], platform: Platform): AppId[] {
 
 export type AddKind = "app" | "folder" | "url" | "command";
 
-/** The four kinds of thing a workspace opens, with the line under each. */
 export function addKinds(manager: string): { kind: AddKind; label: string; text: string; icon: IconName }[] {
   return [
     { kind: "app", label: "App", text: "Choose from your apps", icon: "app" },

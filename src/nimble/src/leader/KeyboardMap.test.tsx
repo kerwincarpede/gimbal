@@ -61,7 +61,6 @@ describe("KeyboardMap", () => {
     expect(within(keys).getByRole("button", { name: "M, Menu, Tools" })).toHaveTextContent("▸");
     expect(within(keys).getByRole("button", { name: "B, free" })).toBeInTheDocument();
     expect(within(keys).getByRole("button", { name: ",, Launch, Desk" })).toBeInTheDocument();
-    // A shifted key has no place of its own on the map, so it is listed apart.
     expect(screen.getByText("Other keys")).toBeInTheDocument();
     expect(within(keys).getByRole("button", { name: "!, Launch, Shout" })).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Show only" })).getByRole("button", { name: "Rearrange" })).toHaveAttribute("aria-pressed", "false");
@@ -163,7 +162,6 @@ describe("KeyboardMap", () => {
       </HostContext.Provider>,
     );
     expect(screen.getByRole("button", { name: "Main leader, Tap Right Win, this leader" })).toBeInTheDocument();
-    // Slack is only set up on macOS, so it still counts as an app here.
     expect(screen.getByRole("button", { name: "A, App, Slack" })).toBeInTheDocument();
   });
 
@@ -181,7 +179,6 @@ describe("KeyboardMap", () => {
       expect(within(keys).getByRole("button", { name })).toBeEnabled();
     }
     expect(within(keys).getByRole("button", { name: "Page Up, free" })).toHaveTextContent("⇞");
-    // A long legend on a narrow key, such as the Mac numpad's clear, is set smaller to stay inside it.
     expect(within(keys).getByRole("button", { name: /^Clear,/ })).toHaveClass("tight");
     expect(within(keys).getByRole("button", { name: "Enter, free" })).not.toHaveClass("tight");
     expect(within(keys).getByRole("button", { name: "F12, free" })).not.toHaveClass("tight");
@@ -311,10 +308,8 @@ describe("KeyboardMap", () => {
     expect(within(capsKey()).getByText("Hyper").closest(".kk-lds")).toBeNull();
     expect(within(capsKey()).getByText("Leader")).toBeInTheDocument();
     expect(capsKey()).toHaveAccessibleName(/Hyper/);
-    // Other modifiers stay faded.
     expect(document.querySelector('.kk[aria-label^="Left Shift"], .kk[aria-label^="Shift"]')).toHaveClass("na");
 
-    // When another key is chosen as Hyper, that key gets the Hyper badge instead.
     rerender(<KeyboardMap leader={main} {...props} hyper="rightOption" hyperIncludeShift={false} />);
     const rightOpt = document.querySelector<HTMLElement>('.kk[aria-label^="Right Option"]')!;
     expect(within(rightOpt).getByText("Hyper")).toBeInTheDocument();
@@ -349,7 +344,6 @@ describe("KeyboardMap's keyboard picker", () => {
     show();
     const chip = screen.getByRole("button", { name: "Keyboard: Magic Keyboard with Numeric Keypad" });
     expect(chip).toHaveAttribute("aria-expanded", "false");
-    // The button keeps a short name so the map's header stays on one row; the menu has the full one.
     expect(chip).toHaveTextContent(/^Magic Keyboard \+ Keypad$/);
     expect(cols()).toBe("22.5");
     expect(rows()).toBe("6.5");
@@ -436,7 +430,6 @@ describe("KeyboardMap's keyboard picker", () => {
     const at = vi.fn<(x: number, y: number) => Element | null>(() => free);
     document.elementFromPoint = at;
     fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
-    // A small wobble is still a click.
     fireEvent.pointerMove(window, { clientX: 12, clientY: 11, pointerId: 1 });
     expect(slackKey).not.toHaveClass("lifted");
     fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
@@ -448,7 +441,6 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(slackKey).not.toHaveClass("lifted");
 
-    // Over a set key, the drop swaps; Escape cancels.
     const notesKey = screen.getByRole("button", { name: "F, Folder, Notes" });
     at.mockReturnValue(notesKey);
     fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
@@ -466,12 +458,10 @@ describe("KeyboardMap's keyboard picker", () => {
     const slackKey = screen.getByRole("button", { name: "A, App, Slack" });
     const free = screen.getByRole("button", { name: "B, free" });
     document.elementFromPoint = () => free;
-    // A press and release in place is an ordinary click.
     fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
     fireEvent.pointerUp(window, { clientX: 10, clientY: 10, pointerId: 1 });
     fireEvent.click(slackKey);
     expect(onSelect).toHaveBeenCalledWith("a");
-    // Another pointer, a secondary button and a cancelled drag move nothing.
     fireEvent.pointerDown(slackKey, { button: 2, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
     expect(slackKey).not.toHaveClass("lifted");
@@ -483,7 +473,6 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(slackKey).toHaveClass("lifted");
     fireEvent.pointerCancel(window, { clientX: 60, clientY: 10, pointerId: 1 });
     expect(slackKey).not.toHaveClass("lifted");
-    // Dropping a key on itself, or where no key is, moves nothing.
     document.elementFromPoint = () => slackKey;
     fireEvent.pointerDown(slackKey, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 60, clientY: 10, pointerId: 1 });
@@ -500,7 +489,6 @@ describe("KeyboardMap's keyboard picker", () => {
     const onCut = vi.fn();
     const onPaste = vi.fn();
     const { rerender } = show({ onCopy, onCut, onPaste });
-    // Nothing selected and nothing copied: the shortcuts do nothing.
     fireEvent.keyDown(window, { key: "c", metaKey: true });
     fireEvent.keyDown(window, { key: "v", metaKey: true });
     expect(onCopy).not.toHaveBeenCalled();
@@ -516,7 +504,6 @@ describe("KeyboardMap's keyboard picker", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Paste Notes" }));
     fireEvent.keyDown(window, { key: "v", metaKey: true });
     expect(onPaste.mock.calls).toEqual([["b"], ["b"]]);
-    // Typing in a field keeps the system's own copy and paste.
     const field = document.createElement("input");
     document.body.append(field);
     fireEvent.keyDown(field, { key: "v", metaKey: true });
@@ -536,7 +523,6 @@ describe("KeyboardMap's keyboard picker", () => {
     expect(onSelect).toHaveBeenCalledWith("a");
     let menu = screen.getByRole("menu", { name: "Key a" });
     expect(within(menu).getByRole("menuitem", { name: /Copy/ })).toHaveFocus();
-    // Nothing copied yet: Paste waits for a copy.
     expect(within(menu).getByRole("menuitem", { name: "Paste" })).toBeDisabled();
     expect(within(menu).queryByRole("menuitem", { name: /Open menu/ })).not.toBeInTheDocument();
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Copy/ }));
@@ -561,7 +547,6 @@ describe("KeyboardMap's keyboard picker", () => {
     fireEvent.click(within(menu).getByRole("menuitem", { name: /Open menu/ }));
     expect(onOpen).toHaveBeenCalledWith("m");
 
-    // Escape and a click elsewhere close it.
     fireEvent.contextMenu(slackKey);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("menu", { name: "Key a" })).not.toBeInTheDocument();

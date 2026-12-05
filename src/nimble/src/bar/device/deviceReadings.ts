@@ -28,7 +28,6 @@ interface Edit<T> {
   failure: string | null;
 }
 
-/** Keep just the latest edit while the native result of the current one is in flight. */
 class AudioWrites<T> extends Store<Edit<T>> {
   private next: Target<T> | null = null;
   private running = false;
@@ -62,9 +61,6 @@ class AudioWrites<T> extends Store<Edit<T>> {
       const target = this.next;
       this.next = null;
       try {
-        // A native reply carries the same revision as an event. A slow event
-        // cannot roll it back, and an unrelated event cannot complete this edit.
-        // Once the queue drains, the panel shows what the output applied.
         this.observe(await this.write(target.outputId, target.value));
       } catch (error) {
         if (this.current().draft === target) this.publish({ draft: null, failure: String(error) });
@@ -75,7 +71,6 @@ class AudioWrites<T> extends Store<Edit<T>> {
   }
 }
 
-/** One store per bar for native readings and edits that outlive the Device panel. */
 export class DeviceReadings extends Store<DeviceReading | null> {
   constructor() {
     super(null);

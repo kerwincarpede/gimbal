@@ -1,12 +1,7 @@
-//! The tiling tree: weighted tiles and accordions, split deterministically.
-
 use serde::{Deserialize, Serialize};
 
-/// A window's identity for this login session. Never a title, so windows
-/// that share one stay distinct.
 pub type WindowId = u64;
 
-/// A rectangle in desktop points, top-left origin, as Accessibility reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
@@ -16,7 +11,6 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// Whether two frames match within `tolerance` points on every edge.
     pub fn near(self, other: Self, tolerance: i32) -> bool {
         (self.x - other.x).abs() <= tolerance
             && (self.y - other.y).abs() <= tolerance
@@ -24,18 +18,15 @@ impl Rect {
             && (self.height - other.height).abs() <= tolerance
     }
 
-    /// Whether the point lies inside, counting the left and top edges.
     pub fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
     }
 
-    /// The centre, which decides the display a window belongs to.
     pub fn centre(self) -> (i32, i32) {
         (self.x + self.width / 2, self.y + self.height / 2)
     }
 }
 
-/// The space between tiles on each axis, in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InnerGaps {
     pub horizontal: i32,
@@ -43,7 +34,6 @@ pub struct InnerGaps {
 }
 
 impl InnerGaps {
-    /// The same gap between side-by-side and stacked tiles.
     pub const fn all(gap: i32) -> Self {
         Self {
             horizontal: gap,
@@ -52,7 +42,6 @@ impl InnerGaps {
     }
 }
 
-/// Which way a container lays out its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Orientation {
     Horizontal,
@@ -60,8 +49,6 @@ pub enum Orientation {
 }
 
 impl Orientation {
-    /// The orientation a display's root takes: side by side on a landscape
-    /// area, stacked on a portrait one.
     pub fn automatic(area: Rect) -> Self {
         if area.width >= area.height {
             Self::Horizontal
@@ -78,33 +65,26 @@ impl Orientation {
     }
 }
 
-/// How a container shares its area between children.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
-    /// Side by side, sized by weight.
     #[default]
     Tiles,
-    /// Overlapping, each offset by the accordion padding.
     Accordion,
 }
 
-/// A tree node: one window, or a container of more nodes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Window(WindowId),
     Container(Container),
 }
 
-/// A child and its share of the parent's length.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Child {
     pub node: Node,
     pub weight: f64,
 }
 
-/// A group of nodes. `orientation` is `None` for a display's root, which
-/// follows the display's shape.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Container {
     pub orientation: Option<Orientation>,
@@ -113,15 +93,12 @@ pub struct Container {
 }
 
 impl Container {
-    /// Every window in layout order.
     pub fn windows(&self) -> Vec<WindowId> {
         let mut out = Vec::new();
         collect(self, &mut out);
         out
     }
 
-    /// Adds a window at the end of the root, with the average weight so the
-    /// newcomer takes an equal share.
     pub fn insert(&mut self, id: WindowId) {
         let weight = if self.children.is_empty() {
             1.0
@@ -134,9 +111,6 @@ impl Container {
         });
     }
 
-    /// Adds a window next to `anchor`, in the group that holds it, before it
-    /// or `after` it, with that group's average weight. Returns false, adding
-    /// nothing, when `anchor` isn't in the tree.
     pub fn insert_beside(&mut self, anchor: WindowId, id: WindowId, after: bool) -> bool {
         if let Some(index) = self
             .children
@@ -160,8 +134,6 @@ impl Container {
         })
     }
 
-    /// Removes a window and normalises the tree for a root laid out
-    /// `orientation`. Returns whether it was here.
     pub fn remove(&mut self, id: WindowId, orientation: Orientation) -> bool {
         let removed = remove_from(self, id);
         if removed {
@@ -170,9 +142,6 @@ impl Container {
         removed
     }
 
-    /// Drops empty containers, replaces single-child containers with their
-    /// child, and merges a tiled child that runs the same way as its parent,
-    /// keeping each window's share of the parent.
     pub fn normalise(&mut self, area_orientation: Orientation) {
         let own = self.orientation.unwrap_or(area_orientation);
         let children = std::mem::take(&mut self.children);
@@ -207,10 +176,6 @@ impl Container {
         }
     }
 
-    /// Each window's frame inside `area`, with axis-specific gaps between tiles
-    /// and `padding` points of offset between accordion windows. An accordion
-    /// lays out around the child holding `focus`, as AeroSpace does: the
-    /// windows either side of it peek out by twice the padding.
     pub fn frames(
         &self,
         area: Rect,
@@ -226,7 +191,6 @@ impl Container {
         out
     }
 
-    /// Whether `id` is anywhere in this container.
     pub fn holds(&self, id: WindowId) -> bool {
         self.children.iter().any(|child| match &child.node {
             Node::Window(window) => *window == id,
@@ -234,7 +198,6 @@ impl Container {
         })
     }
 
-    /// Whether this container or any group inside it is an accordion.
     pub fn has_accordion(&self) -> bool {
         self.mode == Mode::Accordion
             || self.children.iter().any(|child| match &child.node {
@@ -244,11 +207,8 @@ impl Container {
     }
 }
 
-/// The smallest a tile gets from a hand resize, in points, whatever the app
-/// allows.
 const MIN_TILE: i32 = 60;
 
-/// How far each edge of a frame moved, in points. Positive is right or down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Edges {
     pub left: i32,
@@ -258,7 +218,6 @@ pub struct Edges {
 }
 
 impl Edges {
-    /// How far each edge of `from` moved to reach `to`.
     pub fn between(from: Rect, to: Rect) -> Self {
         Self {
             left: to.x - from.x,
@@ -269,28 +228,17 @@ impl Edges {
     }
 }
 
-/// A hand resize to apply to a tree.
 pub struct Resize<'a> {
-    /// The area the tree is laid out in, its inner gaps and accordion padding.
     pub area: Rect,
     pub inner: InnerGaps,
     pub padding: i32,
-    /// The window resized, its tile and the frame it now fills.
     pub id: WindowId,
     pub from: Rect,
     pub to: Rect,
-    /// The least width and height an app accepts.
     pub minimum: &'a dyn Fn(WindowId) -> (i32, i32),
 }
 
 impl Container {
-    /// Applies a hand resize of a window: each moved edge shared with a
-    /// neighbour shifts the weights of the two tiles either side of it, in
-    /// the group owning that edge. Edges on the outside of the layout, and
-    /// every edge of a window inside an accordion, change nothing. A
-    /// neighbour never shrinks below the minimum size its app accepts, so
-    /// the edge stops where the neighbour has nothing left to give. Returns
-    /// whether any weight changed.
     pub fn resize(&mut self, request: &Resize) -> bool {
         let orientation = self
             .orientation
@@ -340,7 +288,6 @@ fn resize_in(
         edges = resize_in(group, next, parts[index], request, edges, changed);
     }
     if container.mode == Mode::Accordion {
-        // The edges of an accordion's windows are offsets, not splits.
         return Edges::default();
     }
     let (lo, hi) = match orientation {
@@ -366,8 +313,6 @@ fn resize_in(
     edges
 }
 
-/// Moves the boundary between children `first` and `first + 1` by `delta`
-/// points, within what each side can give up.
 fn shift(
     container: &mut Container,
     orientation: Orientation,
@@ -443,9 +388,6 @@ fn remove_from(container: &mut Container, id: WindowId) -> bool {
         })
 }
 
-/// Splits `length` into weighted parts separated by `gap`. Boundaries round
-/// from cumulative weights, so the parts always sum to the space available
-/// and the same inputs always give the same split.
 pub fn split(length: i32, gap: i32, weights: &[f64]) -> Vec<(i32, i32)> {
     let count = weights.len() as i32;
     if count == 0 {
@@ -470,7 +412,6 @@ pub fn split(length: i32, gap: i32, weights: &[f64]) -> Vec<(i32, i32)> {
     out
 }
 
-/// The area each child of `container` takes inside `area`.
 fn child_areas(
     container: &Container,
     orientation: Orientation,
@@ -517,13 +458,11 @@ fn child_areas(
                     Orientation::Horizontal => area.width,
                     Orientation::Vertical => area.height,
                 };
-                // Keep at least half the length for the window itself.
                 let padding = padding.clamp(0, length / 4);
                 let (before, after) = match index {
                     _ if count == 1 => (0, 0),
                     0 => (0, padding),
                     _ if index + 1 == count => (padding, 0),
-                    // The windows next to the focused one peek out further.
                     _ if Some(index + 1) == focused => (0, 2 * padding),
                     _ if Some(index - 1) == focused => (2 * padding, 0),
                     _ => (padding, padding),
@@ -595,7 +534,6 @@ mod tests {
         assert_eq!(parts, split(1001, 8, &[1.0, 1.0, 1.0]));
         assert_eq!(split(100, 0, &[3.0, 1.0]), vec![(0, 75), (75, 25)]);
         assert!(split(100, 8, &[]).is_empty());
-        // A gap wider than a share shrinks instead of overflowing.
         let tiny = split(10, 8, &[1.0, 1.0, 1.0]);
         assert!(tiny.iter().all(|&(_, size)| size >= 0));
         assert!(tiny.last().map(|&(o, s)| o + s).unwrap() <= 10);
@@ -681,12 +619,10 @@ mod tests {
                 .map(|(_, r)| (r.x, r.x + r.width))
                 .collect::<Vec<_>>()
         };
-        // Focus on the middle window: its neighbours peek out by 60.
         assert_eq!(
             spans(Some(3)),
             [(0, 970), (0, 940), (30, 970), (60, 1000), (30, 1000)]
         );
-        // No focus keeps the plain offsets.
         assert_eq!(
             spans(None),
             [(0, 970), (30, 970), (30, 970), (30, 970), (30, 1000)]
@@ -1003,7 +939,6 @@ mod tests {
         let minimum = |id: WindowId| if id == 1 { (450, 0) } else { (0, 0) };
         assert!(resize(&mut tree, 0, 2, from, to, &minimum));
         assert_eq!(frames_of(&tree)[0].1.width, 450);
-        // Already at its smallest: nothing to give.
         let mut tree = nested();
         let tight = |id: WindowId| if id == 1 { (500, 0) } else { (0, 0) };
         assert!(!resize(&mut tree, 0, 2, from, to, &tight));
@@ -1011,8 +946,6 @@ mod tests {
 
     #[test]
     fn every_edge_of_an_accordion_member_tiles_back() {
-        // A tile beside a vertical accordion: dragging the accordion's
-        // outer edge must not move the split.
         let mut tree = Container {
             orientation: Some(Orientation::Horizontal),
             mode: Mode::Tiles,

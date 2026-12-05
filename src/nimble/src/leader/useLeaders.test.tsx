@@ -95,7 +95,6 @@ describe("useLeaderStore", () => {
     expect(result.current.dirty).toBe(false);
     expect(result.current.saved).toEqual(config("Code"));
 
-    // The next save is based on the revision the first one produced.
     await act(async () => {
       await result.current.save(config("Again"));
     });
@@ -130,7 +129,6 @@ describe("useLeaderStore", () => {
     expect(result.current.changedOutside).toBe(true);
     expect(result.current.error).toContain("changed outside Nimble");
     expect(result.current.saving).toBe(false);
-    // Editing clears the message but not the block.
     act(() => result.current.edit(config("Code 2")));
     expect(result.current.error).toBeNull();
     expect(result.current.changedOutside).toBe(true);
@@ -142,7 +140,6 @@ describe("useLeaderStore", () => {
     const { result, loads } = await loadedStore({ load: () => ({ config: config(name), revision, recoveredFrom: null }) });
     expect(loads()).toBe(1);
 
-    // Its own revision is not an outside change.
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-1" }));
     expect(loads()).toBe(1);
 
@@ -160,7 +157,6 @@ describe("useLeaderStore", () => {
     expect(result.current.config).toEqual(config("Mine"));
     expect(loads()).toBe(3);
 
-    // Reload takes the latest and lifts the block.
     revision = "rev-4";
     name = "Latest";
     act(() => result.current.reload());
@@ -173,7 +169,6 @@ describe("useLeaderStore", () => {
     let revision = "rev-1";
     const { result, requests } = await loadedStore({ load: () => ({ config: config("Main"), revision, recoveredFrom: null }) });
     act(() => result.current.edit(config("Mine")));
-    // A workspace save changes the file's revision but not the leaders.
     revision = "rev-2";
     await act(() => emit(CONFIG_CHANGED_EVENT, { revision: "rev-2" }));
     await waitFor(() => expect(requests().filter(({ kind }) => kind === "load")).toHaveLength(2));
@@ -197,7 +192,6 @@ describe("useLeaderStore", () => {
       },
     });
     act(() => result.current.edit(config("Mine")));
-    // Broken outside Nimble: the last good copy loads, so the leaders look unchanged.
     revision = "rev-2";
     recoveredFrom = "leaders.toml has a mistake on line 9, column 1: invalid string.";
     broken = true;
@@ -210,7 +204,6 @@ describe("useLeaderStore", () => {
     expect(result.current.error).toContain("has a mistake");
     expect(result.current.dirty).toBe(true);
 
-    // Fixed again: the notice goes and the refused save may try again.
     revision = "rev-3";
     recoveredFrom = null;
     broken = false;
@@ -232,8 +225,6 @@ describe("useLeaderStore", () => {
       save: () => ({ revision: "rev-2" }),
     });
     act(() => result.current.edit(config("Mine")));
-    // The event can arrive before the save replies; by the time its load
-    // returns, the save has already moved to the same revision.
     revision = "rev-2";
     name = "Mine";
     await act(async () => {
@@ -276,7 +267,6 @@ describe("useLeaderStore", () => {
       status: () => status(error),
     });
 
-    // Unchanged: nothing reloads, but the status is refreshed.
     error = "Blocked";
     act(() => {
       window.dispatchEvent(new Event("focus"));
@@ -285,7 +275,6 @@ describe("useLeaderStore", () => {
     await waitFor(() => expect(result.current.status?.error).toBe("Blocked"));
     expect(loads()).toBe(1);
 
-    // Changed with no edits: it reloads.
     revision = "rev-2";
     name = "Outside";
     act(() => {
@@ -293,7 +282,6 @@ describe("useLeaderStore", () => {
     });
     await waitFor(() => expect(result.current.config).toEqual(config("Outside")));
 
-    // Changed with edits: it blocks saving.
     act(() => result.current.edit(config("Mine")));
     revision = "rev-3";
     name = "Changed";

@@ -9,5 +9,4 @@ afterEach(() => {
   clearMocks();
 });
 
-// Each test starts with every setting at its default.
 beforeEach(() => resetSettings());

@@ -4,7 +4,6 @@ import type { MenuItem, WorkspaceMode } from "./types";
 
 export { RESERVED_ITEM_KEYS, keyCap } from "./menuKeys";
 
-/** What a key does, as the keyboard map colours it. */
 export type Kind = "app" | "folder" | "url" | "cmd" | "launch" | "switch" | "rearrange" | "back" | "reapply" | "menu";
 
 export const KINDS: { kind: Kind; does: string; name: string }[] = [
@@ -20,7 +19,6 @@ export const KINDS: { kind: Kind; does: string; name: string }[] = [
   { kind: "menu", does: "Open menu", name: "Menu" },
 ];
 
-/** The icon each kind uses. */
 export const KIND_ICONS = {
   app: "app",
   folder: "folder",
@@ -46,7 +44,6 @@ const WORKSPACE_PREFIX: Record<WorkspaceMode, { prefix: string; kind: Kind }> = 
   restore: { prefix: "Rearrange", kind: "rearrange" },
 };
 
-/** What `item` does on `platform`. An action not set up here counts as its first set-up type, else an app. */
 export function kindOf(item: MenuItem, platform: Platform): Kind {
   if (item.type === "submenu") return "menu";
   if (item.type === "bench") return item.run === "reapply" ? "reapply" : "back";
@@ -68,7 +65,6 @@ export function kindOf(item: MenuItem, platform: Platform): Kind {
   }
 }
 
-/** The label a menu shows for `item`. */
 export function labelOf(item: MenuItem): string {
   return item.type === "action" ? item.action.label : item.label;
 }
@@ -77,14 +73,12 @@ function defaultLabel(kind: Kind): string {
   return kind === "menu" ? "New menu" : KINDS.find((k) => k.kind === kind)!.does;
 }
 
-/** Every default label an older version could have left on an item of any kind. */
 const GENERIC_LABELS = new Set([
   ...KINDS.map((k) => k.does),
   "Launch workspace", "Launch bench", "Switch bench", "Previous bench", "Reapply bench",
   defaultLabel("menu"),
 ]);
 
-/** Whether an edit may rename `item`. A blank label follows; missing ownership is a legacy item, which follows only with a generic default. Consult it only in edit handlers. */
 export function followsTarget(item: MenuItem): boolean {
   const label = labelOf(item);
   return !label.trim() || (item.autoLabel ?? GENERIC_LABELS.has(label));
@@ -99,7 +93,6 @@ export function workspaceLabel(mode: WorkspaceMode, name?: string): string {
   return name ? `${prefix} ${name}` : defaultLabel(kind);
 }
 
-/** A new item of `kind` on `key`, set up for this computer. */
 export function newItem(kind: Kind, key: string, platform: Platform, label?: string): MenuItem {
   const name = label ?? defaultLabel(kind);
   const autoLabel = label === undefined;
@@ -120,7 +113,6 @@ export function newItem(kind: Kind, key: string, platform: Platform, label?: str
   }
 }
 
-/** Change kind without dropping an explicit name or another computer's target. */
 export function convertItem(item: MenuItem, kind: Kind, platform: Platform, workspaceName?: string): MenuItem {
   if (kindOf(item, platform) === kind) return item;
   const auto = followsTarget(item);
@@ -135,7 +127,6 @@ export function convertItem(item: MenuItem, kind: Kind, platform: Platform, work
   return fresh;
 }
 
-/** The item at `path`, or undefined. */
 export function itemAt(items: MenuItem[], path: string[]): MenuItem | undefined {
   let level = items;
   let found: MenuItem | undefined;
@@ -150,7 +141,6 @@ export function itemAt(items: MenuItem[], path: string[]): MenuItem | undefined 
   return found;
 }
 
-/** Replaces the item at `path` (the first with its key at that level). */
 export function updateAt(items: MenuItem[], path: string[], next: MenuItem): MenuItem[] {
   const [key, ...rest] = path;
   const index = items.findIndex((item) => item.key === key);
@@ -161,7 +151,6 @@ export function updateAt(items: MenuItem[], path: string[], next: MenuItem): Men
   return copy;
 }
 
-/** Removes the item at `path`; returns the tree without it and the item. */
 export function removeAt(items: MenuItem[], path: string[]): [MenuItem[], MenuItem | undefined] {
   const [key, ...rest] = path;
   const index = items.findIndex((item) => item.key === key);
@@ -175,7 +164,6 @@ export function removeAt(items: MenuItem[], path: string[]): [MenuItem[], MenuIt
   return [copy, removed];
 }
 
-/** Inserts `item` into the menu at `menu`, at `index` (the end when omitted). */
 export function insertAt(items: MenuItem[], menu: string[], item: MenuItem, index?: number): MenuItem[] {
   if (!menu.length) {
     const copy = [...items];
@@ -186,18 +174,11 @@ export function insertAt(items: MenuItem[], menu: string[], item: MenuItem, inde
   return items.map((current) => (current.key === key && current.type === "submenu" ? { ...current, items: insertAt(current.items, rest, item, index) } : current));
 }
 
-/** The first free letter or digit in `level`, preferring the first letters of `label`. */
 export function freeKeyFor(level: MenuItem[], label = ""): string {
   const used = new Set(level.map((item) => item.key));
   return [...label.toLowerCase().replace(/[^a-z0-9]/g, ""), ..."abcdefghijklmnopqrstuvwxyz0123456789"].find((key) => !used.has(key)) ?? "";
 }
 
-/**
- * Moves the item at `from` into the menu at `menu`, at `index`. A key the
- * destination already uses is replaced by a free one. Returns the new tree
- * and the moved item's new path, or null when the move is impossible, such
- * as a menu into itself.
- */
 export function moveTo(items: MenuItem[], from: string[], menu: string[], index: number): { items: MenuItem[]; path: string[] } | null {
   if (menu.length >= from.length && from.every((key, i) => menu[i] === key)) return null;
   const sameMenu = menu.length === from.length - 1 && menu.every((key, i) => from[i] === key);
@@ -214,7 +195,6 @@ export function moveTo(items: MenuItem[], from: string[], menu: string[], index:
   return { items: insertAt(without, menu, { ...moved, key }, at), path: [...menu, key] };
 }
 
-/** Keys used by more than one item in `level`. */
 export function duplicateKeys(level: MenuItem[]): Set<string> {
   const seen = new Set<string>();
   const twice = new Set<string>();
@@ -225,11 +205,6 @@ export function duplicateKeys(level: MenuItem[]): Set<string> {
   return twice;
 }
 
-/**
- * Moves the item on `from` in the menu at `menu` to `to`. When another item
- * already sits on `to`, the two swap keys. Returns null when nothing is on
- * `from` or the keys are the same.
- */
 export function rekey(items: MenuItem[], menu: string[], from: string, to: string): { items: MenuItem[]; swapped: MenuItem | null } | null {
   const parent = menu.length ? itemAt(items, menu) : undefined;
   const siblings = menu.length ? (parent?.type === "submenu" ? parent.items : null) : items;
@@ -239,11 +214,6 @@ export function rekey(items: MenuItem[], menu: string[], from: string, to: strin
   return { items: replaceAt(items, menu, next), swapped };
 }
 
-/**
- * Where a pasted item lands in `siblings`: `wanted` when given and free,
- * else its own key when free, else a free key from its label. Empty when
- * the menu is full.
- */
 export function pasteKey(siblings: MenuItem[], item: MenuItem, wanted?: string | null): string {
   const used = new Set(siblings.map((other) => other.key));
   if (wanted && !used.has(wanted)) return wanted;
@@ -251,7 +221,6 @@ export function pasteKey(siblings: MenuItem[], item: MenuItem, wanted?: string |
   return freeKeyFor(siblings, labelOf(item));
 }
 
-/** A copy of `item` on `key`, with fresh action IDs, for pasting. */
 export function pasted(item: MenuItem, key: string): MenuItem {
   return { ...duplicateItem(item), key };
 }

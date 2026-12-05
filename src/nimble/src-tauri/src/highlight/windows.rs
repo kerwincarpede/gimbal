@@ -1,8 +1,3 @@
-//! Windows focus tracking for the highlight: WinEvent hooks follow the
-//! foreground window, its moves and drags. When the settings allow it, the
-//! window's own DWM border takes the colour instead of the overlay, and is
-//! given back when focus moves on or Nimble stops.
-
 use std::{
     cell::RefCell,
     mem::size_of,
@@ -45,15 +40,10 @@ use windows::{
 
 use super::{Focused, Rect};
 
-/// Asks the tracking thread to look at the foreground window again, as
-/// after a settings change.
 const WM_REFRESH: u32 = WM_APP + 0x4e;
-/// DWMWA_COLOR_DEFAULT: the border colour Windows would draw itself.
 const COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
 
-/// The tracking thread's ID; `None` while stopped.
 static THREAD: Mutex<Option<u32>> = Mutex::new(None);
-/// The window whose DWM border Nimble coloured, or 0.
 static BORDERED: AtomicIsize = AtomicIsize::new(0);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -62,11 +52,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The DWM border colour for a window, when the border stands in for the mark.
 type BorderColor = dyn Fn(&Focused) -> Option<u32>;
 
-/// What the hook callback reports to, kept on the tracking thread because a
-/// WinEvent callback carries no context.
 struct Sink {
     report: Box<dyn Fn(Option<Focused>)>,
     drag: Box<dyn Fn(bool)>,
@@ -86,14 +73,11 @@ pub(super) fn supported() -> bool {
 pub(super) fn start<R: Runtime>(app: AppHandle<R>) {
     let mut thread = lock(&THREAD);
     if let Some(id) = *thread {
-        // Already tracking: look again, so new settings apply at once.
-        // SAFETY: Posting to a thread ID has no memory effects.
         let _ = unsafe { PostThreadMessageW(id, WM_REFRESH, WPARAM(0), LPARAM(0)) };
         return;
     }
     let (ready, started) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        // SAFETY: Returns the calling thread's ID.
         let id = unsafe { GetCurrentThreadId() };
         let _ = ready.send(id);
         run(app);
@@ -107,17 +91,12 @@ pub(super) fn start<R: Runtime>(app: AppHandle<R>) {
 
 pub(super) fn stop() {
     if let Some(id) = lock(&THREAD).take() {
-        // SAFETY: Posting to a thread ID has no memory effects.
         let _ = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
     }
-    // Give the border back here too, in case Nimble quits before the
-    // tracking thread runs again.
     restore_border();
 }
 
 fn run<R: Runtime>(app: AppHandle<R>) {
-    // SAFETY: Only this thread's DPI awareness changes, so the rectangles
-    // read here are in physical pixels.
     unsafe {
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -133,9 +112,6 @@ fn run<R: Runtime>(app: AppHandle<R>) {
             last: None,
         });
     });
-    // SAFETY: The hooks are out of context, so the callback runs on this
-    // thread from its message loop below, and only touches SINK, which
-    // lives on this thread.
     unsafe {
         let hooks = [
             SetWinEventHook(
@@ -222,7 +198,6 @@ unsafe extern "system" fn on_event(
             }
         }
         EVENT_SYSTEM_MINIMIZESTART | EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE if ours => {
-            // SAFETY: GetForegroundWindow has no preconditions.
             refresh(unsafe { GetForegroundWindow() })
         }
         EVENT_OBJECT_LOCATIONCHANGE if ours => refresh(hwnd),
@@ -230,15 +205,12 @@ unsafe extern "system" fn on_event(
     }
 }
 
-/// Reports `hwnd` as the focused window, or colours its border instead.
 fn refresh(hwnd: HWND) {
     let focused = if hwnd.0.is_null() {
         None
     } else {
         describe(hwnd)
     };
-    // The highlight's rules (ignore list, full screen, Nimble's helper
-    // windows, signals) decide whether the border may stand in.
     let border = focused.as_ref().and_then(|focused| {
         SINK.with_borrow(|sink| sink.as_ref().and_then(|sink| (sink.border)(focused)))
     });
@@ -250,7 +222,6 @@ fn refresh(hwnd: HWND) {
     if native {
         BORDERED.store(hwnd.0 as isize, Ordering::SeqCst);
     }
-    // With the border drawn, the overlay draws nothing for this window.
     super::report_native(native);
     SINK.with_borrow_mut(|sink| {
         if let Some(sink) = sink {
@@ -263,10 +234,7 @@ fn refresh(hwnd: HWND) {
     });
 }
 
-/// Sets the DWM border colour; fails before Windows 11 (build 22000),
-/// whose DWM does not know the attribute, so the overlay draws instead.
 fn set_border(hwnd: HWND, color: u32) -> bool {
-    // SAFETY: The attribute is a COLORREF read from a live u32.
     unsafe {
         DwmSetWindowAttribute(
             hwnd,
@@ -286,8 +254,6 @@ fn restore_border() {
 }
 
 fn describe(hwnd: HWND) -> Option<Focused> {
-    // SAFETY: Each call takes a window handle that may be stale, which
-    // Windows reports as failure, and writes only to live locals.
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || dialog(&class(hwnd)) {
             return None;
@@ -312,8 +278,6 @@ fn describe(hwnd: HWND) -> Option<Focused> {
         GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
         let window = edges(bounds);
         Some(Focused {
-            // Physical pixels: one space across displays of mixed scale,
-            // which the highlight converts per display.
             rect: to_logical(window, 1.0),
             app: exe_name(pid).unwrap_or_default(),
             title: title(hwnd),
@@ -326,30 +290,23 @@ fn describe(hwnd: HWND) -> Option<Focused> {
 
 fn class(hwnd: HWND) -> String {
     let mut text = [0u16; 256];
-    // SAFETY: GetClassNameW takes the output length from the live slice.
     let length = unsafe { GetClassNameW(hwnd, &mut text) };
     String::from_utf16_lossy(&text[..length.max(0) as usize])
 }
 
-/// Whether a window class is the system's dialog box, as message boxes,
-/// prompts and file pickers use: those get no mark.
 pub(crate) fn dialog(class: &str) -> bool {
     class == "#32770"
 }
 
 fn title(hwnd: HWND) -> String {
     let mut text = [0u16; 512];
-    // SAFETY: GetWindowTextW takes the output length from the live slice.
     let length = unsafe { GetWindowTextW(hwnd, &mut text) };
     String::from_utf16_lossy(&text[..length.max(0) as usize])
 }
 
-/// The process's executable file name, such as `Code.exe`.
 fn exe_name(pid: u32) -> Option<String> {
     let mut buffer = [0u16; 1024];
     let mut size = buffer.len() as u32;
-    // SAFETY: The handle is checked and closed; size is the buffer's
-    // capacity in UTF-16 units.
     let path = unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let read = QueryFullProcessImageNameW(
@@ -365,22 +322,18 @@ fn exe_name(pid: u32) -> Option<String> {
     Some(file_name(&path).to_owned())
 }
 
-/// The last part of a Windows path.
 pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
-/// A RECT as left, top, right, bottom.
 fn edges(rect: RECT) -> (i32, i32, i32, i32) {
     (rect.left, rect.top, rect.right, rect.bottom)
 }
 
-/// Whether a window covers its whole monitor, as full-screen apps do.
 pub(crate) fn covers(window: (i32, i32, i32, i32), monitor: (i32, i32, i32, i32)) -> bool {
     window.0 <= monitor.0 && window.1 <= monitor.1 && window.2 >= monitor.2 && window.3 >= monitor.3
 }
 
-/// Physical left, top, right, bottom in logical points.
 pub(crate) fn to_logical(edges: (i32, i32, i32, i32), scale: f64) -> Rect {
     let scale = if scale.is_finite() && scale > 0.0 {
         scale

@@ -72,7 +72,6 @@ describe("Ring places", () => {
       const { width, height } = RING_BOXES[tier];
       expect(spots).toHaveLength(count);
       for (let a = 0; a < count; a += 1) {
-        // Every key stays inside the 340 px circle, outside the 112 px hub.
         const reach = Math.hypot(spots[a].x, spots[a].y);
         expect(reach + Math.min(width, height) / 2, `key ${a} of ${count}`).toBeLessThanOrEqual(170);
         expect(reach - Math.min(width, height) / 2, `key ${a} of ${count}`).toBeGreaterThan(56);

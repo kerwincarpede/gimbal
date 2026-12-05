@@ -17,7 +17,6 @@ function leader(name: string): Leader {
 
 const loaded = (name: string, revision: string): LoadedConfig => ({ config: { leaders: [leader(name)] }, revision, recoveredFrom: null });
 
-/** Renames the first leader, as Leader Cuts would. */
 function Rename() {
   const { config, edit } = useLeaders();
   const first = config?.leaders[0];
@@ -60,14 +59,12 @@ function start(save: Save, loads: LoadedConfig[] = [loaded("Main", "rev-1")]) {
   return { requests };
 }
 
-/** The bar, while it shows; hidden from assistive technology otherwise. */
 const bar = () => screen.queryByRole("region", { name: "Unsaved changes" });
 
 async function rename(name: string) {
   const input = await screen.findByDisplayValue("Main");
   fireEvent.change(input, { target: { value: name } });
 }
-
 
 describe("SaveBar with autosave off", () => {
   beforeEach(() => resetSettings({ autosave: false }));
@@ -142,7 +139,6 @@ describe("SaveBar with autosave on", () => {
   beforeEach(() => resetSettings());
 
   const saves = (requests: () => LeaderRequest[]) => requests().filter(({ kind }) => kind === "saveConfig");
-  /** The autosave warning, when something blocks saving; hidden when clean or saving normally. */
   const saveState = () => document.querySelector<HTMLElement>(".save-state[role=status]");
   const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
@@ -171,9 +167,7 @@ describe("SaveBar with autosave on", () => {
     const { requests } = start(() => ({ revision: "rev-2" }));
     await rename("");
     expect(saveState()).toHaveTextContent("Not saved: Name each leader.");
-    // The whole reason is on screen, in one wrapping line of text.
     expect(within(saveState() as HTMLElement).getByText("Not saved: Name each leader.")).toHaveClass("save-why");
-    // The status says why, so the bar stays down.
     expect(bar()).not.toBeInTheDocument();
     await pause(900);
     expect(saves(requests)).toHaveLength(0);

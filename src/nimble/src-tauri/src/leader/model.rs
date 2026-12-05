@@ -1,5 +1,3 @@
-//! Leaders and their menu trees as stored in the `leader` configuration namespace.
-
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -8,9 +6,6 @@ use tauri_plugin_global_shortcut::Code;
 
 use crate::runtime::action::{Action, Platform, Target};
 
-/// When the overlay lists the current options.
-///
-/// Mirrored by `HelpMode` in `src/leader/types.ts`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
 )]
@@ -22,39 +17,24 @@ pub enum HelpMode {
     Never,
 }
 
-/// What a bench item does with its saved bench.
-///
-/// Mirrored by `WorkspaceMode` in `src/leader/types.ts`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceMode {
-    /// Launches the bench's items and restores its layout, as the
-    /// benches page's Launch does.
     #[default]
     Activate,
-    /// Warm-switches to the bench: opens missing apps and keeps open
-    /// windows in place.
     Switch,
-    /// Moves existing windows into the saved layout without launching
-    /// anything, as the benches page's Rearrange windows does.
     Restore,
 }
 
-/// Which session bench command a `bench` menu item runs.
-///
-/// Mirrored by `BenchRun` in `src/leader/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum BenchRun {
-    /// Switches back to the previous bench in this session.
     Back,
-    /// Restores the current bench's declared window placements.
     Reapply,
 }
 
-/// A session bench command (`back` or `reapply`) under one menu key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BenchItem {
@@ -65,10 +45,6 @@ pub struct BenchItem {
     pub run: BenchRun,
 }
 
-/// One entry in a menu: an action, a bench or a nested menu,
-/// under one key.
-///
-/// Mirrored by `MenuItem` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
@@ -80,12 +56,8 @@ pub enum MenuItem {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto_label: Option<bool>,
-        /// Boxed: an action is much larger than a submenu entry.
         action: Box<Action>,
     },
-    /// Starts a saved bench. Only its ID is stored, and the
-    /// bench feature resolves it when the item runs, so a renamed
-    /// bench keeps working and a removed one is reported, never guessed.
     Workspace {
         key: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,7 +67,6 @@ pub enum MenuItem {
         #[serde(default)]
         mode: WorkspaceMode,
     },
-    /// Runs a session bench action (`back` or `reapply`) without a `profileId`.
     Bench(BenchItem),
     Submenu {
         key: String,
@@ -107,7 +78,6 @@ pub enum MenuItem {
 }
 
 impl MenuItem {
-    /// The key that picks this item.
     pub fn key(&self) -> &str {
         match self {
             Self::Action { key, .. } | Self::Workspace { key, .. } | Self::Submenu { key, .. } => {
@@ -118,10 +88,8 @@ impl MenuItem {
     }
 }
 
-/// The default duration before holding a key opens its menu.
 pub const DEFAULT_HOLD_MS: u64 = 300;
 
-/// How a saved trigger opens its menu. Mirrors `TriggerMode` in `src/leader/types.ts`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema,
 )]
@@ -129,19 +97,11 @@ pub const DEFAULT_HOLD_MS: u64 = 300;
 pub enum TriggerMode {
     #[default]
     Shortcut,
-    /// Each top-level item is a Hyper chord; submenus open after that chord.
     Hyper,
     Tap,
     Hold,
 }
 
-/// One key binding as the input backends see it: the key, how it opens its
-/// menu, and the menu it opens. For a saved leader the path is the leader's
-/// ID alone, since a leader's trigger always opens its own root.
-///
-/// Older files stored a list of these, with `path` naming a submenu. It also
-/// reaches the page as `LeaderStatus.defaultTrigger`, mirrored by
-/// `LeaderTrigger` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderTrigger {
@@ -157,7 +117,6 @@ fn default_hold_duration() -> u64 {
     DEFAULT_HOLD_MS
 }
 
-/// The portable set of keys understood by at least one native adapter.
 pub(super) const NATIVE_CODES: &[Code] = &[
     Code::Tab,
     Code::Space,
@@ -195,8 +154,6 @@ pub(super) const NATIVE_CODES: &[Code] = &[
     Code::F24,
 ];
 
-/// A physical key that native adapters can handle. The list also gives the
-/// editor a portable set of recorded keys before checking local capabilities.
 pub fn native_code(key: &str) -> Option<Code> {
     let code = match key {
         "MetaRight" => Code::MetaRight,
@@ -209,7 +166,6 @@ pub fn native_code(key: &str) -> Option<Code> {
     (!key.contains('+') && NATIVE_CODES.contains(&code)).then_some(code)
 }
 
-/// The native default on a Mac; other systems start without a trigger.
 pub fn default_trigger() -> Option<LeaderTrigger> {
     cfg!(target_os = "macos").then(|| LeaderTrigger {
         key: "MetaRight".into(),
@@ -219,10 +175,6 @@ pub fn default_trigger() -> Option<LeaderTrigger> {
     })
 }
 
-/// The key that opens a leader and how it does so. An empty key means none
-/// has been recorded yet, and the leader is simply not bound.
-///
-/// Mirrored by `Trigger` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Trigger {
@@ -244,9 +196,6 @@ impl Default for Trigger {
     }
 }
 
-/// One leader: a named menu with its own trigger and help settings.
-///
-/// Mirrored by `Leader` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Leader {
@@ -264,10 +213,6 @@ pub struct Leader {
     pub items: Vec<MenuItem>,
 }
 
-/// The whole `leader` namespace as saved: every leader, in the order the
-/// editor lists them. The first one is what `nimble --leader` opens.
-///
-/// Mirrored by `LeaderConfig` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LeaderConfig {
@@ -275,9 +220,6 @@ pub struct LeaderConfig {
 }
 
 impl LeaderConfig {
-    /// Reads the `leader` namespace. A namespace saved before leaders
-    /// existed is migrated with `default` as the platform's default trigger;
-    /// see [`LegacyConfig::migrate`].
     pub fn from_namespace(
         namespace: Option<&Value>,
         default: Option<LeaderTrigger>,
@@ -293,13 +235,10 @@ impl LeaderConfig {
         }
     }
 
-    /// The leader with this ID.
     pub fn leader(&self, id: &str) -> Option<&Leader> {
         self.leaders.iter().find(|leader| leader.id == id)
     }
 
-    /// Each leader opens its root; a Hyper leader binds each top-level item.
-    /// The modifier set follows this computer's Hyper settings.
     pub fn bindings(&self, include_shift: bool) -> Vec<LeaderTrigger> {
         self.leaders
             .iter()
@@ -334,8 +273,6 @@ impl LeaderConfig {
             .collect()
     }
 
-    /// Checks everything a save needs: IDs and names, every leader's menu,
-    /// and the keys across all leaders.
     pub fn validate(&self) -> Result<(), String> {
         for leader in &self.leaders {
             if leader.name.trim().is_empty() {
@@ -346,8 +283,6 @@ impl LeaderConfig {
         self.validate_bindings()
     }
 
-    /// Checks what binding the keys needs: unique IDs, and keys that can
-    /// be bound, are not reserved and are not shared by two leaders.
     pub fn validate_bindings(&self) -> Result<(), String> {
         self.validate_hyper_bindings(true)?;
         self.validate_hyper_bindings(false)
@@ -396,8 +331,6 @@ impl LeaderConfig {
     }
 }
 
-/// The physical shortcut spelling for a menu key. Printable punctuation
-/// follows the same US key positions as the keyboard map.
 fn shortcut_key(key: &str) -> String {
     if key.len() == 1 {
         let ch = key.chars().next().unwrap();
@@ -425,15 +358,11 @@ fn shortcut_key(key: &str) -> String {
     .to_owned()
 }
 
-/// The `leader` namespace as releases before several leaders saved it: one
-/// menu tree, opened by a list of triggers or by one root shortcut.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct LegacyConfig {
     #[serde(default)]
     root_shortcut: Option<String>,
-    /// An absent list gets the root shortcut or the local default; an
-    /// empty list disables all.
     #[serde(default)]
     triggers: Option<Vec<LeaderTrigger>>,
     #[serde(default)]
@@ -457,8 +386,6 @@ impl Default for LegacyConfig {
 }
 
 impl LegacyConfig {
-    /// The triggers the old file bound: its list, else its root shortcut,
-    /// else the platform default.
     fn bindings(&self, default: Option<LeaderTrigger>) -> Vec<LeaderTrigger> {
         if let Some(triggers) = &self.triggers {
             return triggers.clone();
@@ -474,11 +401,6 @@ impl LegacyConfig {
         default.into_iter().collect()
     }
 
-    /// Turns each old trigger into a leader, `leader-1` onwards in trigger
-    /// order. A root trigger gets the whole tree as "Main"; a submenu
-    /// trigger gets a copy of that submenu under its label; a path that no
-    /// longer resolves gets an empty menu. The result is the same on every
-    /// read, so the overlay can find a leader by ID until the editor saves.
     fn migrate(self, default: Option<LeaderTrigger>) -> LeaderConfig {
         let bindings = self.bindings(default);
         let mut leaders = Vec::with_capacity(bindings.len().max(1));
@@ -495,9 +417,6 @@ impl LegacyConfig {
                 items,
             });
         };
-        // The root menu was always reachable (`nimble --leader` opened it),
-        // so when no trigger opened it, it stays as a first leader with no
-        // key instead of being lost on the next save.
         if !self.items.is_empty() && !bindings.iter().any(|binding| binding.path.is_empty()) {
             add(
                 bindings.len() + 1,
@@ -537,7 +456,6 @@ impl LegacyConfig {
     }
 }
 
-/// `name`, or `name 2`, `name 3` and so on when it is already taken.
 fn unique_name(taken: &mut BTreeSet<String>, name: String) -> String {
     let mut candidate = name.clone();
     let mut suffix = 2;
@@ -549,7 +467,6 @@ fn unique_name(taken: &mut BTreeSet<String>, name: String) -> String {
     candidate
 }
 
-/// Resolves a submenu path relative to the root.
 pub fn menu_at<'a>(mut items: &'a [MenuItem], path: &[String]) -> Option<&'a [MenuItem]> {
     for key in path {
         let MenuItem::Submenu {
@@ -567,14 +484,8 @@ fn default_help_delay() -> u64 {
     2000
 }
 
-/// Keys the overlay keeps for itself: help, cancel and up.
 pub const RESERVED_KEYS: &[&str] = &["?", "Escape", "Backspace"];
 
-/// Named keys a menu item can use besides one printable character:
-/// function, editing, navigation, whitespace and numpad keys. A numpad key
-/// keeps its physical name, so `Numpad5` and `5` are different keys.
-///
-/// Mirrored by `MENU_KEY_NAMES` in `src/leader/menuKeys.ts`.
 pub const MENU_KEY_NAMES: &[&str] = &[
     "F1",
     "F2",
@@ -632,8 +543,6 @@ pub const MENU_KEY_NAMES: &[&str] = &[
     "NumpadEqual",
 ];
 
-/// Why `key` cannot pick a menu item: it must be one printable character
-/// or a named key, and not one the overlay keeps for itself.
 fn menu_key_problem(key: &str) -> Option<String> {
     if RESERVED_KEYS.contains(&key) {
         return Some(format!("{key} is kept for help, cancel and going up."));
@@ -645,8 +554,6 @@ fn menu_key_problem(key: &str) -> Option<String> {
         .then(|| format!("\"{key}\" is not a single key."))
 }
 
-/// Checks every menu: keys are single or named, unreserved and unique
-/// among siblings, and every action is valid.
 pub fn validate(items: &[MenuItem]) -> Result<(), String> {
     let mut seen = BTreeSet::new();
     for item in items {
@@ -707,8 +614,6 @@ pub fn validate(items: &[MenuItem]) -> Result<(), String> {
     Ok(())
 }
 
-/// The action or workspace item reached by pressing `keys` from the root.
-/// A submenu is never a leaf, so a path that stops at one finds nothing.
 pub fn find_leaf<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a MenuItem> {
     let (first, rest) = keys.split_first()?;
     match items.iter().find(|item| item.key() == first)? {
@@ -718,7 +623,6 @@ pub fn find_leaf<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a MenuI
     }
 }
 
-/// The portable action reached by pressing `keys` from the root, if any.
 pub fn find_action<'a>(items: &'a [MenuItem], keys: &[String]) -> Option<&'a Action> {
     match find_leaf(items, keys)? {
         MenuItem::Action { action, .. } => Some(action.as_ref()),
@@ -850,8 +754,6 @@ mod tests {
             "NumpadEnter",
         ];
         assert!(validate(&keys.map(action)).is_ok());
-        // A numpad digit is not the digit above the letters, and shifted
-        // punctuation is its own key, apart from its unshifted twin.
         assert!(validate(&[action("5"), action("Numpad5"), action("/"), action("!")]).is_ok());
         assert!(validate(&[action("1"), action("!"), action("a"), action("A")]).is_ok());
         assert!(validate(&[action("Numpad5"), action("Numpad5")]).is_err());
@@ -924,7 +826,6 @@ mod tests {
                 "mode": "activate",
             })
         );
-        // Files written before the mode existed activate the profile.
         let older: MenuItem = serde_json::from_value(serde_json::json!({
             "type": "workspace", "key": "w", "label": "Work", "profileId": "p"
         }))
@@ -1186,7 +1087,6 @@ mod tests {
                 .iter()
                 .all(|l| { l.help_mode == HelpMode::Never && l.help_delay_ms == 1500 })
         );
-        // The same file always migrates to the same leaders and IDs.
         assert_eq!(read(value, mac_default()), migrated);
     }
 
@@ -1214,12 +1114,10 @@ mod tests {
             }])
         );
         assert!(migrated.bindings(true).is_empty());
-        // No default trigger elsewhere: the tree is kept the same way.
         assert_eq!(
             read(json!({ "items": tree }), None),
             migrated_default(&tree)
         );
-        // Cleared triggers and no tree leave nothing.
         assert!(
             read(json!({ "triggers": [] }), mac_default())
                 .leaders
@@ -1291,8 +1189,6 @@ mod tests {
 
     #[test]
     fn caps_lock_and_hyper_leaders_are_kept_and_checked_everywhere() {
-        // An imported Caps Lock leader stays valid on any desktop, inactive
-        // until this computer turns Caps Lock as Hyper on.
         let caps = config(vec![leader("a", "CapsLock", TriggerMode::Tap, 300)]);
         assert!(caps.validate_bindings().is_ok());
         assert_eq!(native_code("CapsLock"), Some(Code::CapsLock));
@@ -1302,7 +1198,6 @@ mod tests {
                 .unwrap_err()
                 .contains("Tap")
         );
-        // Hyper clashes with its four-modifier spelling.
         let clash = config(vec![
             leader("a", "Hyper+KeyK", TriggerMode::Shortcut, 300),
             leader(
@@ -1340,7 +1235,6 @@ mod tests {
                 }]
             })
         );
-        // Saves from the page need the list.
         assert!(serde_json::from_value::<LeaderConfig>(json!({})).is_err());
     }
 
@@ -1359,7 +1253,6 @@ mod tests {
         );
         assert_eq!(read(value, None), saved);
 
-        // Old configs without description or with null load with None and never write the key.
         let legacy_shape = json!({
             "leaders": [{
                 "id": "leader-1",
@@ -1437,7 +1330,6 @@ mod tests {
             leader("a", "", TriggerMode::Tap, 300),
         ]);
         assert!(twins.validate().unwrap_err().contains("share an ID"));
-        // Every leader's menu is checked.
         let mut bad_menu = leader("b", "", TriggerMode::Tap, 300);
         bad_menu.items = vec![action("a"), action("a")];
         assert!(
@@ -1460,7 +1352,6 @@ mod tests {
             .is_ok()
         );
 
-        // Unbound leaders never conflict.
         assert!(
             check(vec![
                 leader("a", "", TriggerMode::Shortcut, 300),
@@ -1470,7 +1361,6 @@ mod tests {
             .is_ok()
         );
 
-        // Different spellings of one shortcut, and one key in two modes.
         for (first, second) in [
             (
                 ("Control+Alt+KeyK", TriggerMode::Shortcut),
@@ -1526,7 +1416,6 @@ mod tests {
                 "hold_ms={ms}"
             );
         }
-        // The threshold matters only for hold.
         assert!(check(vec![leader("a", "Tab", TriggerMode::Tap, 0)]).is_ok());
     }
 

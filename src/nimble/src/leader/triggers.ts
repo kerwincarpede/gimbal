@@ -8,7 +8,6 @@ import { capsLockTapAvailable, hyperAttentionReason, hyperConfigFromStatus, hype
 import { hyperShortcutKey } from "./hyperShortcuts";
 import { DEFAULT_HOLD_MS, type HyperStatus, type Leader, type LeaderStatus, type MenuItem, type Trigger, type TriggerMode } from "./types";
 
-/** The trigger key a leader uses to open on a Caps Lock tap. Mirrors `CAPS_LOCK` in leader/hyper.rs. */
 export const CAPS_LOCK = "CapsLock";
 const MODIFIERS = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
 const FUNCTION_KEYS = Array.from({ length: 24 }, (_, index) => `F${index + 1}`);
@@ -22,23 +21,19 @@ const NATIVE_KEYS: Record<Platform, readonly string[]> = {
 };
 const NATIVE_ONLY = new Set(["MetaRight", "AltRight", "ControlRight", "ContextMenu", CAPS_LOCK]);
 
-/** Keys that Tap or Hold can record but that cannot be global shortcuts. */
 export function nativeOnly(key: string): boolean {
   return NATIVE_ONLY.has(key);
 }
 
-/** The key choices available to a native recorder on this desktop. */
 export function nativeKeyHelp(platform: Platform): string {
   const [meta, alt, control] = ["MetaRight", "AltRight", "ControlRight"].map((key) => keyLabel(key, platform));
   if (platform === "macos") return `Use Tab, Space, F1 to F19, ${meta}, ${alt} or ${control}.`;
   return `Use Tab, Space, F1 to F24, ${meta}, ${alt}, ${control}, Menu, Insert, Pause or Scroll Lock.`;
 }
 
-/** The hold slider's range and the fader for hints, in milliseconds. */
 export const HOLD_RANGE = { min: 100, max: 1000, step: 50 } as const;
 export const HINT_RANGE = { min: 500, max: 5000, step: 100 } as const;
 
-/** The physical key names shared by the shortcut and native backends. */
 export function recordedKey(event: Pick<KeyboardEvent, "code" | "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">, mode: TriggerMode): string | null {
   if (mode !== "shortcut") {
     const ownControl = event.code === "ControlRight" || (event.code === "AltRight" && event.key === "AltGraph");
@@ -53,17 +48,14 @@ export function recordedKey(event: Pick<KeyboardEvent, "code" | "key" | "ctrlKey
     event.shiftKey && "Shift",
     event.metaKey && "Super",
   ];
-  // Keep the short spelling when the shortcut contains all four Hyper modifiers.
   if (modifiers.every(Boolean)) return `Hyper+${event.code}`;
   return [...modifiers.filter(Boolean), event.code].join("+");
 }
 
-/** The keys Tap and Hold offer in one click, without recording. */
 export function quickKeys(platform: Platform, hyper = false): string[] {
   return [...NATIVE_KEYS[platform], ...(hyper ? [CAPS_LOCK] : [])];
 }
 
-/** "Tap Right ⌘", "Hold Tab", "⌃⌥Space": how a trigger is pressed. */
 export function triggerPhrase(trigger: Trigger, platform: Platform): string {
   if (trigger.mode === "hyper") return "Hyper";
   if (!trigger.key) return "No key yet";
@@ -73,11 +65,6 @@ export function triggerPhrase(trigger: Trigger, platform: Platform): string {
   return label;
 }
 
-/**
- * How to use a leader's key, in a sentence: "Tap Right ⌘ on its own to open
- * this menu, then press a key below." `hyperKey` is the Hyper key's cap, when
- * this computer has one.
- */
 export function triggerHelp(trigger: Trigger, platform: Platform, hyperKey?: string): string {
   if (trigger.mode === "hyper") return `Hold ${hyperKey ?? "Hyper"} and press a key below to run its shortcut or open its menu.`;
   if (!trigger.key) return "Give this leader a key to open its menu.";
@@ -88,7 +75,6 @@ export function triggerHelp(trigger: Trigger, platform: Platform, hyperKey?: str
   return `Press ${label} ${then}`;
 }
 
-/** "Tap", "Hold 0.3 s" or "Shortcut", for a leader's row. */
 export function modeWord(trigger: Trigger): string {
   if (trigger.mode === "hyper") return "Hold Hyper + key";
   if (trigger.mode === "tap") return "Tap";
@@ -96,7 +82,6 @@ export function modeWord(trigger: Trigger): string {
   return "Shortcut";
 }
 
-/** The plain line under each way a leader opens. */
 export const MODE_HELP: Record<TriggerMode, string> = {
   tap: "Press and release the key on its own. Used with other keys, it types as normal.",
   hold: "Hold the key to open the menu. A short press still types it.",
@@ -104,18 +89,15 @@ export const MODE_HELP: Record<TriggerMode, string> = {
   hyper: "Hold Hyper and press an assigned key to run its action or open its menu.",
 };
 
-/** Every item in a menu tree, submenus included. */
 export function countItems(items: MenuItem[]): number {
   return items.reduce((total, item) => total + 1 + (item.type === "submenu" ? countItems(item.items) : 0), 0);
 }
 
-/** "Tap · 14 items" or "Hold 0.3 s · empty". */
 export function leaderSummary(leader: Leader): string {
   const count = countItems(leader.items);
   return `${modeWord(leader.trigger)} · ${count ? `${count} item${count === 1 ? "" : "s"}` : "empty"}`;
 }
 
-/** Normalises spellings so `Ctrl+Option+K` and `Control+Alt+KeyK` match. */
 function identity(key: string): string {
   const aliases: Record<string, string> = { ctrl: "control", option: "alt", cmd: "super", command: "super", meta: "super" };
   return key
@@ -127,7 +109,6 @@ function identity(key: string): string {
     .join("+");
 }
 
-/** The leaders whose key another leader uses too. */
 export function conflicts(leaders: Leader[]): Set<string> {
   const byKey = new Map<string, string[]>();
   for (const leader of leaders) {
@@ -142,7 +123,6 @@ export function conflicts(leaders: Leader[]): Set<string> {
   return new Set([...byKey.values()].filter((ids) => ids.length > 1).flat());
 }
 
-/** Why one leader's key cannot be used on this desktop, or null. */
 export function triggerProblem(trigger: Trigger, platform: Platform, wayland = false, hyper?: HyperStatus): string | null {
   const problem = portableTriggerProblem(trigger, platform);
   if (problem || !trigger.key || trigger.mode === "shortcut" || trigger.mode === "hyper") return problem;
@@ -159,14 +139,12 @@ export function triggerProblem(trigger: Trigger, platform: Platform, wayland = f
   return null;
 }
 
-/** Why a saved Caps Lock Tap leader cannot open on this computer, if known. */
 export function capsLockTapStatusProblem(trigger: Trigger, platform: Platform, wayland: boolean, status: LeaderStatus | null): string | null {
   if (trigger.key !== CAPS_LOCK || trigger.mode !== "tap" || !status) return null;
   return triggerProblem(trigger, platform, wayland, status.hyper)
     ?? (status.hyper ? hyperAttentionReason(status.hyper, status.nativeInput, platform) : null);
 }
 
-// Leader settings can be shared across computers with different capture support.
 function portableTriggerProblem(trigger: Trigger, platform: Platform): string | null {
   if (trigger.mode === "hyper") return null;
   if (!trigger.key) return null;
@@ -186,10 +164,6 @@ function portableTriggerProblem(trigger: Trigger, platform: Platform): string | 
   return null;
 }
 
-/**
- * Why the leaders cannot be saved, or null: a missing name, two leaders on
- * one key, a key they cannot use, or a menu problem.
- */
 export function leadersProblem(leaders: Leader[], platform: Platform, profiles?: readonly Profile[]): string | null {
   const ids = new Set<string>();
   for (const leader of leaders) {
@@ -210,14 +184,12 @@ export function leadersProblem(leaders: Leader[], platform: Platform, profiles?:
   return null;
 }
 
-/** A key path from a leader to a bench item. */
 export interface WorkspacePath {
   leader: Leader;
   keys: string[];
   mode: "activate" | "switch" | "restore";
 }
 
-/** Every key path that launches or rearranges `profileId`. */
 export function workspacePaths(leaders: Leader[], profileId: string): WorkspacePath[] {
   const found: WorkspacePath[] = [];
   const walk = (leader: Leader, items: MenuItem[], keys: string[]) => {
@@ -230,7 +202,6 @@ export function workspacePaths(leaders: Leader[], profileId: string): WorkspaceP
   return found;
 }
 
-/** Every menu in a leader, as a path and its breadcrumb label. */
 export function menusOf(items: MenuItem[], path: string[] = [], label = "Top of the menu"): { path: string[]; label: string }[] {
   return [
     { path, label },
@@ -240,13 +211,11 @@ export function menusOf(items: MenuItem[], path: string[] = [], label = "Top of 
   ];
 }
 
-/** The first letter of `name` no item at this level uses, else the first free letter. */
 export function suggestKey(name: string, taken: Iterable<string>): string | null {
   const used = new Set(taken);
   return [...name.toLowerCase().replace(/[^a-z0-9]/g, ""), ..."abcdefghijklmnopqrstuvwxyz0123456789"].find((key) => !used.has(key)) ?? null;
 }
 
-/** Leaders that suit this computer, in the order they are offered. */
 export function suggestedTriggers(platform: Platform, native: boolean, shortcuts: string[], hyper?: HyperStatus): Trigger[] {
   const nativeOnes: Trigger[] = platform === "macos"
     ? [{ key: "MetaRight", mode: "tap", holdMs: DEFAULT_HOLD_MS }, { key: "Space", mode: "hold", holdMs: DEFAULT_HOLD_MS }, { key: "F12", mode: "tap", holdMs: DEFAULT_HOLD_MS }]

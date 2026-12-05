@@ -7,7 +7,6 @@ interface Toast {
   kind: ToastKind;
 }
 
-/** Holds the window's toasts; the newest three show for about three seconds. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(0);

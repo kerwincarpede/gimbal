@@ -1,11 +1,3 @@
-//! The Wayland GlobalShortcuts portal: the way to open the root menu from
-//! anywhere on a Wayland desktop, where neither native interception nor
-//! the global-shortcut plugin can see keys. The desktop asks the user to
-//! confirm the shortcut and lets them change it in its own settings.
-//!
-//! Where the portal is missing, a desktop shortcut that launches
-//! `nimble --leader` opens the menu through the single-instance plugin.
-
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -13,25 +5,17 @@ use tauri::{AppHandle, Runtime};
 
 use super::model::LeaderTrigger;
 
-/// What happened when Nimble asked the portal for the root shortcut.
-///
-/// Mirrored by `PortalStatus` in `src/leader/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum PortalStatus {
-    /// Not a Wayland session, or no shortcut chosen yet.
     NotUsed,
-    /// The desktop bound the shortcuts; each opens its assigned menu.
     Bound,
-    /// The desktop is waiting for the user to approve its shortcuts.
     Pending,
-    /// The portal is missing or refused; the reason is shown.
     Unavailable { reason: String },
 }
 
 static STATUS: Mutex<Option<PortalStatus>> = Mutex::new(None);
 
-/// The portal's outcome so far.
 pub fn status() -> PortalStatus {
     STATUS
         .lock()
@@ -47,8 +31,6 @@ fn set_status<R: Runtime>(app: &AppHandle<R>, status: PortalStatus) {
     let _ = app.emit(super::TRIGGER_STATUS_EVENT, ());
 }
 
-/// Turns a shortcut as the editor records it (`Control+Alt+Space`) into the
-/// XDG shortcuts form the portal expects (`CTRL+ALT+space`).
 pub fn xdg_trigger(shortcut: &str) -> String {
     super::shortcut::expand_hyper(shortcut)
         .split('+')
@@ -69,17 +51,13 @@ pub fn xdg_trigger(shortcut: &str) -> String {
         .join("+")
 }
 
-/// The portal's error as the page shows it: a missing portal said plainly,
-/// and otherwise the D-Bus message without its code quotes.
 pub fn reason(error: &str) -> String {
-    // ashpd quotes names in backticks; strip them before matching.
     let error = error.replace('`', "");
     let missing = [
         "No such interface",
         "UnknownMethod",
         "ServiceUnknown",
         "not provided by any .service",
-        // xdg-desktop-portal is running, but no backend offers shortcuts.
         "portal frontend implementing org.freedesktop.portal.GlobalShortcuts was not found",
     ];
     if missing.iter().any(|m| error.contains(m)) {
@@ -88,12 +66,9 @@ pub fn reason(error: &str) -> String {
     error
 }
 
-/// The last requested shortcuts. Destination changes do not need the
-/// desktop's permission again.
 type Binding = (u32, String);
 static WANTED: Mutex<Vec<Binding>> = Mutex::new(Vec::new());
 
-/// The open portal session, closed before another is bound.
 #[cfg(target_os = "linux")]
 static SESSION: Mutex<
     Option<
@@ -101,11 +76,9 @@ static SESSION: Mutex<
     >,
 > = Mutex::new(None);
 
-/// The running binding, stopped when the shortcut changes.
 #[cfg(target_os = "linux")]
 static TASK: Mutex<Option<tauri::async_runtime::JoinHandle<()>>> = Mutex::new(None);
 
-/// Records `wanted` and says whether the desktop must be asked again.
 fn note_wanted(wanted: &[Binding]) -> bool {
     let mut current = super::lock(&WANTED);
     if *current == wanted {
@@ -115,7 +88,6 @@ fn note_wanted(wanted: &[Binding]) -> bool {
     true
 }
 
-/// Binds all fallback shortcuts in one Wayland GlobalShortcuts session.
 pub fn start<R: Runtime>(app: &AppHandle<R>, triggers: &[LeaderTrigger]) {
     if super::input::session() != super::input::Session::Wayland {
         return;
@@ -222,8 +194,6 @@ async fn bind<R: Runtime>(app: &AppHandle<R>, wanted: &[Binding]) -> Result<(), 
     Err("The desktop shortcut session ended.".into())
 }
 
-/// Whether `handle` names the current session. An unreadable session path
-/// cannot establish that the event belongs to this binding.
 pub fn is_current(handle: &str, session: Option<&str>) -> bool {
     session.is_some_and(|path| path == handle)
 }

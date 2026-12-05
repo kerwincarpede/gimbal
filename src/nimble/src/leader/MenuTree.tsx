@@ -11,7 +11,6 @@ import { keyText } from "./menuKeys";
 import { countItems, triggerHelp } from "./triggers";
 import type { Leader, MenuItem } from "./types";
 
-/** Where a dragged item lands: inside a menu at an index. */
 export interface Drop {
   menu: string[];
   index: number;
@@ -25,11 +24,9 @@ interface Props {
   onSelect: (path: string[] | "root") => void;
   onToggle: (path: string[]) => void;
   onMove: (from: string[], to: Drop) => void;
-  /** The Hyper key's cap, such as `⇪ Caps Lock`, when this computer has one. */
   hyperKey?: string;
 }
 
-/** The quiet summary on the right of a row. */
 function meta(item: MenuItem, platform: Parameters<typeof kindOf>[1], profiles: Profile[]): string {
   if (item.type === "submenu") return `${countItems(item.items)} item${countItems(item.items) === 1 ? "" : "s"}`;
   if (item.type === "bench") return item.run === "back" ? "Previous Bench" : "Current Bench";
@@ -40,7 +37,6 @@ function meta(item: MenuItem, platform: Parameters<typeof kindOf>[1], profiles: 
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((key, i) => b[i] === key);
 
-/** The selected leader's menu tree, with full labels; drag a handle to reorder or move into another menu. */
 export default function MenuTree({ leader, profiles, selected, collapsed, onSelect, onToggle, onMove, hyperKey }: Props) {
   const { platform } = useHost();
   const root = useRef<HTMLDivElement>(null);
@@ -139,7 +135,6 @@ export default function MenuTree({ leader, profiles, selected, collapsed, onSele
 
   return (
     <div className="tree" ref={root}>
-      {/* The leader's key comes first, then what it is and how to use it. */}
       <div className={`node rootn${selected === "root" ? " sel" : ""}`} onClick={() => onSelect("root")}>
         {leader.trigger.mode === "hyper" ? (
           <kbd className="kc sm hyper-keycap root-key"><HyperMark size={14} />{hyperKey ?? "Hyper"}</kbd>
@@ -161,7 +156,6 @@ export default function MenuTree({ leader, profiles, selected, collapsed, onSele
   );
 }
 
-/** One level of the tree, animated when its rows reorder. */
 function Branch({ items, parent, render }: { items: MenuItem[]; parent: string[]; render: (items: MenuItem[], parent: string[]) => ReactNode }) {
   const holder = useRef<HTMLDivElement>(null);
   useFlip(holder, items.map((item) => item.key).join(), ":scope > ul > [data-k]");

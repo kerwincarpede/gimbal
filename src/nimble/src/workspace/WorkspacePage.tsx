@@ -24,11 +24,9 @@ import "./workspace.css";
 
 interface Props {
   onShowLeader: (focus: LeaderFocus) => void;
-  /** Opens the New workspace dialog at once, as first-run setup asks. */
   initialStart?: Start | null;
 }
 
-/** Workspaces: the list on the left and the selected workspace's inspector. */
 export default function WorkspacePage({ onShowLeader, initialStart = null }: Props) {
   const { platform, wayland } = useHost();
   const { snapshot, profiles, error, save, change, reload } = useWorkspaces();
@@ -64,8 +62,6 @@ export default function WorkspacePage({ onShowLeader, initialStart = null }: Pro
     return () => { current = false; };
   }, [snapshot?.revision]);
 
-  // Open windows feed only the suggestion after a launch, so they are read
-  // only while there is one, not on every focus.
   const lastRun = activation.activation?.id ?? null;
   useEffect(() => {
     if (lastRun === null) return;

@@ -1,17 +1,3 @@
-//! Follows the focused window on macOS through Accessibility notifications.
-//!
-//! One thread keeps an `AXObserver` on the frontmost app and runs its run
-//! loop in short slices. Between slices it checks which app is frontmost and
-//! moves the observer when that changes; every focus, move, resize,
-//! minimise or close notification reads the focused window again and
-//! reports it. A burst of moves or resizes counts as a drag until the window
-//! has been still for [`DRAG_QUIET`]. The window server's own move and
-//! resize events for the focused window ([`skylight`]) put the mark at each
-//! step of any move, by the mouse, the keyboard or a tiler, as they happen;
-//! Accessibility reports those late or only at their end. A second observer
-//! on the Dock hears Mission Control, App Exposé and Show Desktop open and
-//! close.
-
 use std::{
     cell::RefCell,
     ffi::c_void,
@@ -65,27 +51,19 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFRunLoopDefaultMode: CFStringRef;
-    // Typed as leader::hyper and leader::input declare them, so the
-    // declarations never clash.
     fn CFRunLoopGetCurrent() -> *mut c_void;
     fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
     fn CFRunLoopRemoveSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
     fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
 }
 
-/// `kAXValueCGPointType` and `kAXValueCGSizeType`.
 const POSITION: u32 = 1;
 const SIZE: u32 = 2;
-/// How long one run-loop slice lasts before the frontmost app is checked.
 const SLICE: f64 = 0.03;
-/// How often the Dock is looked for again, in case it restarted.
 const DOCK_CHECK: Duration = Duration::from_secs(2);
-/// How long a window must stay still before a drag counts as over.
 const DRAG_QUIET: Duration = Duration::from_millis(150);
-/// How long one Accessibility call may wait for a busy app.
 const TIMEOUT: f32 = 0.25;
 
-/// The notifications that may change the focused window or its frame.
 const APP_NOTIFICATIONS: [&str; 8] = [
     "AXFocusedWindowChanged",
     "AXMainWindowChanged",
@@ -97,8 +75,6 @@ const APP_NOTIFICATIONS: [&str; 8] = [
     "AXApplicationShown",
 ];
 
-/// The Dock's notifications as Mission Control, App Exposé or Show Desktop
-/// opens, and as it closes.
 const DOCK_NOTIFICATIONS: [&str; 4] = [
     "AXExposeShowAllWindows",
     "AXExposeShowFrontWindows",
@@ -106,8 +82,6 @@ const DOCK_NOTIFICATIONS: [&str; 4] = [
     "AXExposeExit",
 ];
 
-/// When the window server last moved or resized the focused window, in
-/// milliseconds since [`EPOCH`]; `0` before it ever has.
 static NATIVE_MOVE: AtomicU64 = AtomicU64::new(0);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -115,8 +89,6 @@ fn millis() -> u64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
 }
 
-/// The running tracker's generation; `0` when none runs. A tracker thread
-/// ends when the generation is no longer its own.
 static RUNNING: AtomicU64 = AtomicU64::new(0);
 static NEXT: Mutex<u64> = Mutex::new(0);
 
@@ -124,12 +96,10 @@ static NEXT: Mutex<u64> = Mutex::new(0);
 struct Events {
     changed: bool,
     moved: bool,
-    /// Mission Control or another overview opened (`true`) or closed.
     overview: Option<bool>,
 }
 
 impl Events {
-    /// Takes in one notification by name.
     fn hear(&mut self, name: &str) {
         match name {
             "AXExposeExit" => self.overview = Some(false),
@@ -143,17 +113,13 @@ impl Events {
 }
 
 thread_local! {
-    /// What the observer callback saw since the tracker last looked.
     static EVENTS: RefCell<Events> = RefCell::new(Events::default());
 }
 
-/// Accessibility is always there on macOS; without permission the tracker
-/// simply finds no focused window.
 pub(super) fn supported() -> bool {
     true
 }
 
-/// Starts following the focused window, unless already following it.
 pub(super) fn start<R: Runtime>(app: AppHandle<R>) {
     let generation = {
         let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,28 +138,23 @@ pub(super) fn start<R: Runtime>(app: AppHandle<R>) {
     }
 }
 
-/// Stops following the focused window; the tracker removes its observer and
-/// ends within one run-loop slice.
 pub(super) fn stop() {
     let _next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
     RUNNING.store(0, Ordering::SeqCst);
 }
 
-/// Whether a drag is under way, from the times windows moved.
 #[derive(Debug, Default)]
 struct Drag {
     last_move: Option<Instant>,
 }
 
 impl Drag {
-    /// A window moved or resized at `now`: `Some(true)` when this starts a drag.
     fn moved(&mut self, now: Instant) -> Option<bool> {
         let started = self.last_move.is_none();
         self.last_move = Some(now);
         started.then_some(true)
     }
 
-    /// Time passed: `Some(false)` when the drag just ended.
     fn tick(&mut self, now: Instant) -> Option<bool> {
         let last = self.last_move?;
         (now.duration_since(last) >= DRAG_QUIET).then(|| {
@@ -203,7 +164,6 @@ impl Drag {
     }
 }
 
-/// An observer on one app, added to this thread's run loop.
 struct Observer {
     pid: i32,
     observer: CFType,
@@ -214,18 +174,14 @@ struct Observer {
 impl Observer {
     fn new(pid: i32, notifications: &[&str]) -> Option<Self> {
         let mut observer: CFTypeRef = ptr::null();
-        // SAFETY: The callback matches AXObserverCallback and the out
-        // pointer is local.
         let created = unsafe { AXObserverCreate(pid, on_notification, &raw mut observer) };
         if created != 0 || observer.is_null() {
             return None;
         }
-        // SAFETY: A successful create returns an owned observer.
         let observer = unsafe { CFType::wrap_under_create_rule(observer) };
         let element = app_element(pid)?;
         for name in notifications {
             let name = CFString::new(name);
-            // SAFETY: Both are live AX objects; no refcon is used.
             unsafe {
                 AXObserverAddNotification(
                     observer.as_CFTypeRef(),
@@ -235,8 +191,6 @@ impl Observer {
                 );
             }
         }
-        // SAFETY: The observer is live; the source follows the get rule and
-        // lives as long as the observer.
         let (source, run_loop) = unsafe {
             let source = AXObserverGetRunLoopSource(observer.as_CFTypeRef());
             let run_loop = CFRunLoopGetCurrent() as CFTypeRef;
@@ -253,10 +207,8 @@ impl Observer {
         })
     }
 
-    /// Also hears the focused window closing, which only that window reports.
     fn watch_window(&self, window: &CFType) {
         let name = CFString::new("AXUIElementDestroyed");
-        // SAFETY: Both are live AX objects; adding twice only returns an error.
         unsafe {
             AXObserverAddNotification(
                 self.observer.as_CFTypeRef(),
@@ -271,7 +223,6 @@ impl Observer {
 impl Drop for Observer {
     fn drop(&mut self) {
         if !self.source.is_null() {
-            // SAFETY: The source was added to this run loop on this thread.
             unsafe { CFRunLoopRemoveSource(self.run_loop, self.source, kCFRunLoopDefaultMode) };
         }
     }
@@ -286,7 +237,6 @@ unsafe extern "C" fn on_notification(
     if notification.is_null() {
         return;
     }
-    // SAFETY: Accessibility passes a live CFString it keeps for the call.
     let name = unsafe { CFString::wrap_under_get_rule(notification) }.to_string();
     let _ = EVENTS.try_with(|events| events.borrow_mut().hear(&name));
 }
@@ -319,7 +269,6 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
                     .and_then(|pid| Observer::new(pid, &DOCK_NOTIFICATIONS));
             }
         }
-        // SAFETY: Runs this thread's own run loop for one short slice.
         unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
         let mut events = EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()));
         if let Some(open) = events.overview
@@ -327,10 +276,8 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
         {
             overview = open;
             super::report_overview(app, open);
-            // Leaving it may have chosen another window.
             changed |= !open;
         }
-        // The window server's moves count toward the drag as well.
         let native = NATIVE_MOVE.load(Ordering::SeqCst);
         if native != native_seen {
             native_seen = native;
@@ -352,7 +299,6 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
             continue;
         }
         let focused = if layout.is_some() {
-            // The focused app may have changed during this run-loop slice.
             frontmost_pid().and_then(|pid| {
                 focused_window(
                     pid,
@@ -393,8 +339,6 @@ fn track<R: Runtime>(app: &AppHandle<R>, generation: u64) {
     }
 }
 
-/// Starts hearing the window server move and resize the focused window,
-/// once; on the main thread, where its events arrive.
 fn follow_window_server<R: Runtime>(app: AppHandle<R>) {
     skylight::start(move |window, rect| {
         NATIVE_MOVE.store(millis(), Ordering::SeqCst);
@@ -402,16 +346,10 @@ fn follow_window_server<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// Whether this runs on the main thread, where the mark's window can be
-/// moved at once.
 pub(super) fn on_main_thread() -> bool {
     MainThreadMarker::new().is_some()
 }
 
-/// Puts the mark's own window at `frame`, in top-left global points, or
-/// hides it. AppKit moves it as it moves any window, so it keeps up with the
-/// window it marks without the page drawing anything. Runs on the main
-/// thread.
 pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Rect>, glide: bool) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -422,8 +360,6 @@ pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Re
     if pointer.is_null() {
         return;
     }
-    // SAFETY: Tauri returns the live NSWindow of this webview window, and
-    // this runs on the main thread.
     let ns: &NSWindow = unsafe { &*pointer.cast::<NSWindow>() };
     let Some(frame) = frame else {
         ns.orderOut(None);
@@ -439,8 +375,6 @@ pub(super) fn place_mark<R: Runtime>(window: &WebviewWindow<R>, frame: Option<Re
     }
 }
 
-/// A top-left frame as AppKit's, whose origin is the bottom left of the
-/// primary display.
 fn appkit_frame(frame: Rect, primary_height: f64) -> NSRect {
     NSRect::new(
         NSPoint::new(frame.x, primary_height - frame.y - frame.height),
@@ -448,7 +382,6 @@ fn appkit_frame(frame: Rect, primary_height: f64) -> NSRect {
     )
 }
 
-/// The Dock's process, which runs Mission Control.
 fn dock_pid() -> Option<i32> {
     autoreleasepool(|_| {
         NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(
@@ -461,7 +394,6 @@ fn dock_pid() -> Option<i32> {
 }
 
 fn trusted() -> bool {
-    // SAFETY: Reads this process's Accessibility permission.
     unsafe { AXIsProcessTrusted() }
 }
 
@@ -483,14 +415,11 @@ fn bundle_id(pid: i32) -> String {
 }
 
 fn app_element(pid: i32) -> Option<CFType> {
-    // SAFETY: Creates an owned AX element for the process.
     let element = unsafe { AXUIElementCreateApplication(pid) };
     if element.is_null() {
         return None;
     }
-    // SAFETY: A non-null create result is owned.
     let element = unsafe { CFType::wrap_under_create_rule(element) };
-    // SAFETY: The element is live.
     unsafe { AXUIElementSetMessagingTimeout(element.as_CFTypeRef(), TIMEOUT) };
     Some(element)
 }
@@ -498,7 +427,6 @@ fn app_element(pid: i32) -> Option<CFType> {
 fn attribute(element: &CFType, name: &str) -> Option<CFType> {
     let name = CFString::new(name);
     let mut value = ptr::null();
-    // SAFETY: element is an Accessibility object; the API fills a live out pointer.
     let result = unsafe {
         AXUIElementCopyAttributeValue(
             element.as_CFTypeRef(),
@@ -506,7 +434,6 @@ fn attribute(element: &CFType, name: &str) -> Option<CFType> {
             &raw mut value,
         )
     };
-    // SAFETY: A non-null copy result is owned.
     (result == 0 && !value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
 }
 
@@ -519,8 +446,6 @@ fn flag(element: &CFType, name: &str) -> bool {
 fn geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Option<T> {
     let value = attribute(element, name)?;
     let mut data = T::default();
-    // SAFETY: Each kind is paired with its CGPoint or CGSize output, and only
-    // an AXValue is passed to AXValueGetValue.
     let read = unsafe {
         value.type_of() == AXValueGetTypeID()
             && AXValueGetValue(value.as_CFTypeRef(), kind, (&raw mut data).cast())
@@ -528,21 +453,16 @@ fn geometry<T: Default>(element: &CFType, name: &str, kind: u32) -> Option<T> {
     read.then_some(data)
 }
 
-/// The window server's number for an Accessibility window, from a private
-/// call that may be missing on some macOS versions.
 fn window_number(element: &CFType) -> Option<u32> {
     static GET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let found = *GET.get_or_init(|| {
-        // SAFETY: dlsym searches the loaded images for a NUL-terminated name.
-        unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) as usize }
+    let found = *GET.get_or_init(|| unsafe {
+        libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) as usize
     });
     if found == 0 {
         return None;
     }
-    // SAFETY: The symbol is `_AXUIElementGetWindow`, of this type.
     let get: AxGetWindow = unsafe { std::mem::transmute::<usize, AxGetWindow>(found) };
     let mut number = 0u32;
-    // SAFETY: The element is a live AX window and the out pointer is local.
     (unsafe { get(element.as_CFTypeRef(), &raw mut number) } == 0 && number != 0).then_some(number)
 }
 
@@ -552,23 +472,17 @@ fn text(element: &CFType, name: &str) -> Option<String> {
         .map(|value| value.to_string())
 }
 
-/// Whether a window with this role and subrole gets a mark: an app's own
-/// windows do, but not dialogs, alerts, system prompts, panels or sheets.
-/// A window that names no subrole is taken as a standard one.
 fn markable(role: Option<&str>, subrole: Option<&str>) -> bool {
     role.is_none_or(|role| role == "AXWindow")
         && subrole.is_none_or(|subrole| subrole == "AXStandardWindow")
 }
 
-/// The window's frame, read again.
 fn frame(window: &CFType) -> Option<Rect> {
     let origin: CGPoint = geometry(window, "AXPosition", POSITION)?;
     let size: CGSize = geometry(window, "AXSize", SIZE)?;
     window_rect(origin, size)
 }
 
-/// The focused window of the app `pid`, or none when it has no visible
-/// window to mark.
 fn focused_window(pid: i32, observer: Option<&Observer>) -> Option<Focused> {
     let element = app_element(pid)?;
     if flag(&element, "AXHidden") {
@@ -598,7 +512,6 @@ fn focused_window(pid: i32, observer: Option<&Observer>) -> Option<Focused> {
     })
 }
 
-/// The window's frame in top-left global points, or none for an empty one.
 fn window_rect(origin: CGPoint, size: CGSize) -> Option<Rect> {
     (size.width > 0.0 && size.height > 0.0).then_some(Rect {
         x: origin.x,

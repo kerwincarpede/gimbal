@@ -1,7 +1,3 @@
-//! Root-window passive grabs for configured keys. The keyboard is only
-//! grabbed during an activation gesture, and normal modifier combinations
-//! continue to reach the focused application.
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
@@ -43,7 +39,7 @@ const KEYS: &[(u32, Code)] = &[
     (0x20, Code::Space),
     (0xffec, Code::MetaRight),
     (0xffea, Code::AltRight),
-    (0xfe03, Code::AltRight), // ISO_Level3_Shift (AltGr).
+    (0xfe03, Code::AltRight),
     (0xffe4, Code::ControlRight),
     (0xff67, Code::ContextMenu),
     (0xffe5, Code::CapsLock),
@@ -128,7 +124,6 @@ impl EventQueue {
 #[derive(Default)]
 struct BufferedKeys {
     edges: Vec<Edge>,
-    // (State before the first buffered edge, state currently on the server).
     states: BTreeMap<u8, (bool, bool)>,
 }
 
@@ -181,8 +176,6 @@ fn has_other_key_down(keys: &[u8; 32], key: u8) -> bool {
     })
 }
 
-// Tauri already links GDK on Linux. This conversion is display-independent
-// and covers legacy X keysyms as well as Unicode and Latin-1 keysyms.
 #[link(name = "gdk-3")]
 unsafe extern "C" {
     fn gdk_keyval_to_unicode(keyval: u32) -> u32;
@@ -196,13 +189,12 @@ fn keysym(map: &KeySymMap, types: &[KeyType], state: u16) -> Option<u32> {
     let mut group = usize::from((state >> 13) & 0x03);
     if group >= groups {
         group = match map.group_info & 0xc0 {
-            0x40 => groups - 1,                                // Clamp to the last group.
-            0x80 => usize::from((map.group_info >> 4) & 0x03), // Redirect to a fixed group.
+            0x40 => groups - 1,
+            0x80 => usize::from((map.group_info >> 4) & 0x03),
             _ => group % groups,
         };
     }
     let key_type = types.get(usize::from(*map.kt_index.get(group)?))?;
-    // Menu letters use the layout's Shift level regardless of Caps Lock.
     let mods = state & !u16::from(ModMask::LOCK) & u16::from(key_type.mods_mask);
     let level = key_type
         .map
@@ -215,7 +207,6 @@ fn keysym(map: &KeySymMap, types: &[KeyType], state: u16) -> Option<u32> {
 }
 
 fn keysym_char(symbol: u32) -> Option<char> {
-    // SAFETY: GDK accepts any keysym and returns zero for unmapped symbols.
     char::from_u32(unsafe { gdk_keyval_to_unicode(symbol) }).filter(|c| !c.is_control())
 }
 
@@ -318,7 +309,6 @@ impl Keyboard {
             }) {
                 self.keys.insert(keycode, *code);
             }
-            // Caps Lock, Shift Lock, Num Lock and Scroll Lock.
             if symbols
                 .iter()
                 .any(|sym| matches!(*sym, 0xffe5 | 0xffe6 | 0xff7f | 0xff14))
@@ -353,17 +343,12 @@ impl Keyboard {
     }
 
     fn typed(&self, event: KeyPressEvent, trigger: u8) -> Option<char> {
-        // A captured Right Alt (AltGr) is the leader, so its modifier does
-        // not change the character that selects an item.
         let trigger_mods = self.modifier_masks.get(&trigger).copied().unwrap_or(0);
         let state = u16::from(event.state) & !(trigger_mods & !u16::from(self.lock_mask));
         keysym(self.symbols.get(&event.detail)?, &self.types, state).and_then(keysym_char)
     }
 
     fn restore_xkb_state(&self, state: XkbLockState) -> Result<()> {
-        // Restore locked/latched modifiers and group to the state captured on
-        // the trigger press so replaying buffered lock/group keys via XTest
-        // applies each toggle once instead of twice.
         let group = match state.group {
             1 => Group::M2,
             2 => Group::M3,
@@ -446,9 +431,6 @@ impl Keyboard {
         Ok(())
     }
 
-    // Upgrade a passive key grab to an explicit synchronous keyboard grab so
-    // releasing the trigger key refreezes queued events instead of terminating
-    // the grab before replay can preserve key order.
     fn take_keyboard_sync(&self, time: u32) -> Result<()> {
         let status = self
             .connection
@@ -498,9 +480,6 @@ impl Keyboard {
                 continue;
             }
             conn.ungrab_keyboard(CURRENT_TIME)?.check()?;
-            // Close the receive side of the grab before replaying. Edges
-            // delivered to the grab between the last poll and ungrab
-            // still belong to the buffer; later edges go to the focus.
             if !self.collect_grabbed(muted, queue, buffered)? {
                 break;
             }
@@ -509,9 +488,6 @@ impl Keyboard {
         Ok(std::mem::take(&mut buffered.edges))
     }
 
-    // Reset the trigger while the explicit grab still owns the keyboard.
-    // Taking the grab thaws physical edges that raced the timer, so collect
-    // those edges and replay them to the original focus before opening.
     fn finish_hold(
         &self,
         grabbed: &[u8],
@@ -523,8 +499,6 @@ impl Keyboard {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
-            // Keep Nimble's passive grabs out of the replay. Removing them
-            // does not release the current active keyboard grab.
             for &key in grabbed {
                 self.ungrab(key)?;
             }
@@ -578,14 +552,9 @@ impl Keyboard {
         let conn = &self.connection;
         conn.grab_server()?.check()?;
         let result = (|| {
-            // XTest has no event tag. Removing passive grabs in this atomic
-            // server transaction prevents our own replay from retriggering.
             for &key in grabbed {
                 self.ungrab(key)?;
             }
-            // Take the active grab so any physical edges queued behind the
-            // synchronous passive grab thaw into our buffer instead of racing
-            // ahead of the replayed key or getting stranded without release.
             self.take_keyboard(CURRENT_TIME)?;
             let mut buffered = BufferedKeys::default();
             buffered.record(Edge {
@@ -608,10 +577,10 @@ impl Keyboard {
 }
 
 const X11_HYPER_MODIFIERS: [[u32; 2]; 4] = [
-    [0xffe3, 0xffe4], // Control_L, Control_R
-    [0xffe9, 0xffea], // Alt_L, Alt_R
-    [0xffeb, 0xffec], // Super_L, Super_R
-    [0xffe1, 0xffe2], // Shift_L, Shift_R
+    [0xffe3, 0xffe4],
+    [0xffe9, 0xffea],
+    [0xffeb, 0xffec],
+    [0xffe1, 0xffe2],
 ];
 
 impl Keyboard {
@@ -695,7 +664,6 @@ impl Keyboard {
             }
             Ok(())
         })();
-        // Balance every modifier press even if a later XTest request failed.
         let mut release = Ok(());
         for modifier in pressed.into_iter().rev() {
             if let Err(error) = self.fake(modifier, false) {
@@ -713,9 +681,6 @@ impl Keyboard {
         Ok(())
     }
 
-    // Replay an ordered batch to the focus, then resume capture if the Hyper
-    // key is still down. Each chord is complete before the grab is resumed,
-    // including when a different X11 client grabs that chord as a shortcut.
     fn replay_hyper(
         &self,
         driver: &Driver,
@@ -736,8 +701,6 @@ impl Keyboard {
             if let Some(edge) = first {
                 buffered.record(edge);
             }
-            // Restore the source's up state under the grab before replay.
-            // Clearing the lock alone leaves a held Caps Lock in the base modifiers.
             let modifier_source = self.modifier_masks.contains_key(&capture.source);
             if modifier_source || first.is_none() {
                 let reset = Edge {
@@ -762,9 +725,6 @@ impl Keyboard {
                     mods: u16::from(state.locked_mods) as u8,
                     group: u8::from(state.locked_group),
                 };
-                // Restore the hidden down edge under an asynchronous grab
-                // so the real release will still arrive. Undo any lock
-                // toggle caused by that synthetic press.
                 if modifier_source {
                     self.take_keyboard(CURRENT_TIME)?;
                     let reset = Edge {
@@ -790,8 +750,6 @@ impl Keyboard {
             Ok(())
         })();
         if result.is_err() {
-            // Release the source if an error interrupted a re-arm after
-            // the hidden modifier's synthetic press.
             let _ = self.ungrab_hyper(capture.source);
             if self.take_keyboard(CURRENT_TIME).is_ok() {
                 let _ = self.fake(capture.source, false);
@@ -993,9 +951,6 @@ fn run(driver: &Driver) -> Result<()> {
                 }
             }
             let code = keyboard.keys.get(&event.detail).copied();
-            // Passive grabs do not observe non-grabbed keys held beforehand.
-            // Check live physical key state before deferring so rollover typing
-            // (e.g. `e` down, `Space` down) passes straight through.
             let modified = original.is_none()
                 && down
                 && code.is_some()
@@ -1041,8 +996,6 @@ fn run(driver: &Driver) -> Result<()> {
                             .allow_events(Allow::SYNC_KEYBOARD, event.time)?;
                     }
                 }
-                // SendEvent ignores grabs. A synthetic edge explicitly sent
-                // to our grab window is unrelated to the frozen physical queue.
                 Decision::Pass if event.response_type & 0x80 != 0 => {}
                 Decision::Pass if gate.holding.is_some() || !gate.swallowed.is_empty() => {
                     if let Some((first, initial_state)) = original.take() {
@@ -1062,14 +1015,11 @@ fn run(driver: &Driver) -> Result<()> {
                 }
                 Decision::Pass => {
                     if let Some((first, initial_state)) = original.take() {
-                        // A prior non-grabbed key released while the trigger
-                        // was deferred: cancel pending and replay both edges
-                        // instead of dropping the trigger or orphaning pending.
                         gate.pending = None;
                         keyboard.replay(&grabbed, first, initial_state, event, down, &mut queue)?;
                         gate.down.clear();
                     } else {
-                        gate.down.clear(); // Further edges go directly to the focused client.
+                        gate.down.clear();
                         keyboard
                             .connection
                             .allow_events(Allow::REPLAY_KEYBOARD, event.time)?;
@@ -1154,8 +1104,6 @@ fn run(driver: &Driver) -> Result<()> {
     }
 }
 
-// DetectableAutoRepeat is per connection. A repeat is then always a press
-// without the synthetic release an ordinary core client would receive.
 fn enable_detectable_repeat(conn: &RustConnection) -> Result<bool> {
     if !conn.xkb_use_extension(1, 0)?.reply()?.supported {
         return Ok(false);
@@ -1309,7 +1257,6 @@ mod tests {
                 .unwrap();
         };
 
-        // Ensure Caps Lock starts off, then exercise toggling it on and off again.
         keyboard
             .restore_xkb_state(XkbLockState { mods: 0, group: 0 })
             .unwrap();
@@ -1333,7 +1280,6 @@ mod tests {
                 .unwrap();
             assert!(keyboard.connection.poll_for_event().unwrap().is_none());
 
-            // Queue Caps Lock down/up followed by printable key 'a' before finish_hold thaws.
             send(caps, true);
             send(caps, false);
             send(letter_a, true);
@@ -1369,9 +1315,6 @@ mod tests {
                     _ => {}
                 }
             }
-            // XKB locks Caps Lock on KeyPress and unlocks it on KeyRelease,
-            // so the release event itself still carries LOCK while the
-            // following printable key sees the toggled state.
             assert_eq!(
                 received,
                 vec![
@@ -1468,7 +1411,6 @@ mod tests {
             edges
         };
 
-        // Scenario 1: rollover typing (Space down, w down, Space up queued before replay(down=true)).
         keyboard.grab(space).unwrap();
         let mut queue = EventQueue::default();
         send(space, true);
@@ -1491,7 +1433,6 @@ mod tests {
                 break second;
             }
         };
-        // Queue Space release while keyboard is still frozen on `w down`, before replay runs.
         send(space, false);
         keyboard
             .replay(&[space], space, initial_state, second, true, &mut queue)
@@ -1529,7 +1470,6 @@ mod tests {
         );
         keyboard.ungrab(space).unwrap();
 
-        // Scenario 2: fast tap followed by another key (Tab down, Tab up, a down, a up queued before replay(down=false)).
         keyboard.grab(tab).unwrap();
         let mut queue = EventQueue::default();
         send(tab, true);
@@ -1683,7 +1623,6 @@ mod tests {
         };
         keyboard.grab(space).unwrap();
 
-        // 1) e down -> Space down -> Space up -> e up: query_keymap detects e is held so Space passes.
         let mut gate = InputGate::default();
         send(letter_e, true);
         send(space, true);
@@ -1740,8 +1679,6 @@ mod tests {
             ]
         );
 
-        // 2) Race fallback: if Space was deferred and a prior key releases onto the active sync grab,
-        // Decision::Pass cancels gate.pending and replays Space down + e up without dropping Space.
         let mut gate = InputGate::default();
         let mut queue = EventQueue::default();
         let now = Instant::now();

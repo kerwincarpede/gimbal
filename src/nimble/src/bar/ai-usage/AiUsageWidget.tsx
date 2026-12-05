@@ -8,7 +8,6 @@ import "./ai-usage.css";
 const RADIUS = 6;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-/** Shares one subscription between the ring and the panel without re-rendering the bar for each push. */
 export function AiUsageReadings({ children }: { children: ReactNode }) {
   const usage = useAiUsage();
   return (
@@ -20,7 +19,6 @@ export function AiUsageReadings({ children }: { children: ReactNode }) {
   );
 }
 
-/** Each provider's mark and what it has left now, in provider-id order, as one control. A stale reading dims. */
 function ProviderBalances({ balances, expanded, onClick }: {
   balances: AiBalance[];
   expanded: boolean;
@@ -43,7 +41,6 @@ function ProviderBalances({ balances, expanded, onClick }: {
   );
 }
 
-/** The ring: the lowest balance across providers, in the bar's left group or a rail. */
 export function AiUsageWidget({ expanded, onClick }: {
   expanded: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;

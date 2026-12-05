@@ -1,18 +1,14 @@
-/** The management strip's state, read from the manager status. */
 import type { ManagementStatus } from "./api";
 
-/** What the strip says: a light shape, a heading, a reason and what to do next. */
 export interface StripState {
   shape: "on" | "off" | "paused" | "working" | "attention";
   heading: string;
   reason: string;
-  /** The one primary action, when there is one. */
   primary?: "enable" | "resume" | "recover" | "permissions" | "check" | "code";
 }
 
 export const SHAPES: Record<StripState["shape"], string> = { on: "●", off: "○", paused: "‖", working: "◌", attention: "⚠" };
 
-/** Reads the manager status into one state, one reason and one safe next step. */
 export function stripState(status: ManagementStatus, empty: boolean): StripState {
   const managing = status.ownership === "manager";
   if (status.workspaceMode === "recoveryPending") {

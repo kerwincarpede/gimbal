@@ -1,7 +1,3 @@
-/* Bar motion tokens. The active preset sets --motion-speed, which multiplies
-   every duration, --motion-spring from its bounce and --motion-stagger between
-   capsules. Only transform, opacity and clip-path animate. Reduce motion makes
-   every change instant. */
 .workspace-bar {
   --motion-fast: calc(140ms * var(--motion-speed, 1.5));
   --motion-base: calc(240ms * var(--motion-speed, 1.5));
@@ -9,7 +5,6 @@
   --motion-ease: cubic-bezier(.3, .7, .1, 1);
 }
 
-/* The opening: capsules drop in one after another when the bar appears. */
 .workspace-bar[data-intro] .bar-cap {
   animation: bar-cap-in var(--motion-slow) var(--motion-spring, var(--motion-ease)) both;
   animation-delay: calc(var(--cap-index, 0) * var(--motion-stagger, 40ms));
@@ -27,15 +22,12 @@
   from { clip-path: inset(0 0 100% 0); }
 }
 
-/* Hover and press on a capsule's readings. */
 .bar-cap { transition: transform var(--motion-fast) var(--motion-ease); }
 .workspace-bar[data-hover] .bar-cap:hover { transform: translateY(.5px); }
 .bar-cap .bar-slot { transition: transform var(--motion-fast) var(--motion-spring, var(--motion-ease)); }
 .bar-cap .bar-slot:active,
 .bar-centre .bar-slot:active { transform: scale(.94); }
 
-/* The current Workspace's marker settles in after a switch, quickly and
-   without overshoot so it never looks slow or spills past its row. */
 .bar-capsules .bar-slot[aria-current] {
   animation: bar-current-in var(--motion-fast) var(--motion-ease);
 }
@@ -44,7 +36,6 @@
   from { transform: scale(.92); opacity: .75; }
 }
 
-/* Panels grow from their capsule, or drop, as the preset chooses. */
 .bar-capsules .bar-panel {
   --panel-duration: var(--motion-base);
   --panel-ease: var(--motion-spring, var(--motion-ease));
@@ -71,7 +62,6 @@
   }
 }
 
-/* Notch sweep: the light barMotion runs along the notch on a switch. */
 .bar-sweep {
   position: absolute;
   inset: 0;

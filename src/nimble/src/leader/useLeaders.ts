@@ -4,7 +4,6 @@ import { CONFIG_CHANGED_EVENT, runtime } from "../runtime/api";
 import { leader, TRIGGER_STATUS_EVENT } from "./api";
 import type { LeaderConfig, LeaderStatus } from "./types";
 
-/** JSON with sorted keys, so two copies of one configuration compare equal. */
 function stable(value: unknown): string {
   return JSON.stringify(value, (_, inner: unknown) =>
     inner && typeof inner === "object" && !Array.isArray(inner)
@@ -14,28 +13,20 @@ function stable(value: unknown): string {
 }
 
 export interface Leaders {
-  /** The configuration as edited, or null until it loads. */
   config: LeaderConfig | null;
-  /** The configuration as saved. */
   saved: LeaderConfig | null;
   status: LeaderStatus | null;
   dirty: boolean;
   saving: boolean;
-  /** The file changed outside Nimble while there were edits. */
   changedOutside: boolean;
   error: string | null;
   recoveredFrom: string | null;
   edit: (next: LeaderConfig) => void;
-  /** Saves the edits, or `next` when given; resolves to whether they were saved. */
   save: (next?: LeaderConfig) => Promise<boolean>;
   discard: () => void;
   reload: () => void;
 }
 
-/**
- * The leaders and their menus. Edits stay a draft until saved, by autosave
- * or the save bar; an edit made outside Nimble blocks saving until Reload.
- */
 export function useLeaderStore(): Leaders {
   const [saved, setSaved] = useState<LeaderConfig | null>(null);
   const [config, setConfig] = useState<LeaderConfig | null>(null);
@@ -67,21 +58,13 @@ export function useLeaderStore(): Leaders {
       .catch((reason: unknown) => setError(String(reason)));
   }, []);
 
-  /**
-   * The file changed while there are edits. A save of another part of the
-   * configuration (such as a workspace) leaves the leaders as saved, so the
-   * edits carry on against the new revision; anything else blocks saving.
-   */
   const follow = useCallback(() => {
     leader({ kind: "load" })
       .then((loaded) => {
-        // Our own save's announcement can arrive before its reply: nothing to do.
         if (loaded.revision === revision.current) return;
-        // A file broken outside Nimble, or fixed again, says so at once.
         setRecoveredFrom(loaded.recoveredFrom);
         if (stable(loaded.config) === stable(savedRef.current)) {
           revision.current = loaded.revision;
-          // A save refused while the file was broken can try again.
           setError(null);
         } else setChangedOutside(true);
       })
@@ -97,14 +80,12 @@ export function useLeaderStore(): Leaders {
     refreshStatus();
     const stops = [
       listen(TRIGGER_STATUS_EVENT, refreshStatus),
-      // The folder watch announces outside edits; without edits of our own, follow them.
       listen<{ revision: string }>(CONFIG_CHANGED_EVENT, (event) => {
         if (!revision.current || event.payload?.revision === revision.current) return;
         if (dirtyRef.current) follow();
         else reload();
       }),
     ];
-    // A backstop for folders the watch cannot see.
     const focus = () => {
       refreshStatus();
       if (!revision.current) return;
@@ -131,7 +112,6 @@ export function useLeaderStore(): Leaders {
       const result = await leader({ kind: "saveConfig", config: target, basedOn: revision.current });
       revision.current = result.revision;
       setSaved(target);
-      // Keep edits made while the save ran, as autosave does while you type.
       setConfig((current) => (current === config ? target : current));
       setError(null);
       setChangedOutside(false);
@@ -174,7 +154,6 @@ export const LeadersContext = createContext<Leaders>({
   reload: () => {},
 });
 
-/** The window's leaders, shared by Leader Cuts, the workspace inspector and the toolbar. */
 export function useLeaders(): Leaders {
   return useContext(LeadersContext);
 }

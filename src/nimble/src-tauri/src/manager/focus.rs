@@ -1,13 +1,3 @@
-//! Wakes the manager loop as soon as focus moves on macOS, so desk
-//! selection, hooks and `nimble subscribe` follow it at once instead of at
-//! the next one-second tick.
-//!
-//! One thread keeps an `AXObserver` on the frontmost app, as the focus
-//! highlight does, and runs its run loop in short slices. Between slices it
-//! checks which app is frontmost. A new frontmost app, or a focused or main
-//! window change in the current one, sends one [`Event::Wake`].
-
-/// Decides when a focus sample should wake the manager.
 #[derive(Debug, Default)]
 struct Front {
     pid: Option<i32>,
@@ -15,8 +5,6 @@ struct Front {
 }
 
 impl Front {
-    /// The frontmost app is `pid`; `notified` says whether its observer saw
-    /// a focus change. Returns whether to wake the manager.
     fn sample(&mut self, pid: Option<i32>, notified: bool) -> bool {
         let activated = self.watching && pid != self.pid;
         self.pid = pid;
@@ -24,7 +12,6 @@ impl Front {
         activated || notified
     }
 
-    /// Watching paused; the next sample only records the frontmost app.
     fn pause(&mut self) {
         self.watching = false;
     }
@@ -66,27 +53,20 @@ mod native {
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         static kCFRunLoopDefaultMode: CFStringRef;
-        // Typed as highlight::macos declares them, so the declarations
-        // never clash.
         fn CFRunLoopGetCurrent() -> *mut c_void;
         fn CFRunLoopAddSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
         fn CFRunLoopRemoveSource(run_loop: CFTypeRef, source: CFTypeRef, mode: CFStringRef);
         fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: u8) -> i32;
     }
 
-    /// How long one run-loop slice lasts before the frontmost app is checked.
     const SLICE: f64 = 0.03;
-    /// How long to wait between checks while nothing needs focus.
     const IDLE: Duration = Duration::from_millis(250);
-    /// The notifications that mean the frontmost app's focus moved.
     const NOTIFICATIONS: [&str; 2] = ["AXFocusedWindowChanged", "AXMainWindowChanged"];
 
     thread_local! {
-        /// Whether the observer callback fired since the last slice.
         static NOTIFIED: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// An observer on one app, added to this thread's run loop.
     struct Observer {
         pid: i32,
         _observer: CFType,
@@ -97,24 +77,18 @@ mod native {
     impl Observer {
         fn new(pid: i32) -> Option<Self> {
             let mut observer: CFTypeRef = ptr::null();
-            // SAFETY: The callback matches AxObserverCallback and the out
-            // pointer is local.
             let created = unsafe { AXObserverCreate(pid, on_notification, &raw mut observer) };
             if created != 0 || observer.is_null() {
                 return None;
             }
-            // SAFETY: A successful create returns an owned observer.
             let observer = unsafe { CFType::wrap_under_create_rule(observer) };
-            // SAFETY: Creates an owned AX element for the process.
             let element = unsafe { AXUIElementCreateApplication(pid) };
             if element.is_null() {
                 return None;
             }
-            // SAFETY: A non-null create result is owned.
             let element = unsafe { CFType::wrap_under_create_rule(element) };
             for name in NOTIFICATIONS {
                 let name = CFString::new(name);
-                // SAFETY: Both are live AX objects; no refcon is used.
                 unsafe {
                     AXObserverAddNotification(
                         observer.as_CFTypeRef(),
@@ -124,8 +98,6 @@ mod native {
                     );
                 }
             }
-            // SAFETY: The observer is live; the source follows the get rule
-            // and lives as long as the observer.
             let (source, run_loop) = unsafe {
                 let source = AXObserverGetRunLoopSource(observer.as_CFTypeRef());
                 let run_loop = CFRunLoopGetCurrent() as CFTypeRef;
@@ -146,7 +118,6 @@ mod native {
     impl Drop for Observer {
         fn drop(&mut self) {
             if !self.source.is_null() {
-                // SAFETY: The source was added to this run loop on this thread.
                 unsafe { CFRunLoopRemoveSource(self.run_loop, self.source, kCFRunLoopDefaultMode) };
             }
         }
@@ -169,7 +140,6 @@ mod native {
         })
     }
 
-    /// Watches focus while `wanted` holds, until the manager loop is gone.
     pub(in crate::manager) fn watch(
         events: Sender<Event>,
         wanted: impl Fn() -> bool + Send + 'static,
@@ -188,11 +158,9 @@ mod native {
                     }
                     let pid = frontmost_pid();
                     if observer.as_ref().map(|o| o.pid) != pid {
-                        // SAFETY: Reads this process's Accessibility permission.
                         let trusted = unsafe { AXIsProcessTrusted() };
                         observer = pid.filter(|_| trusted).and_then(Observer::new);
                     }
-                    // SAFETY: Runs this thread's own run loop for one short slice.
                     unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode as *const c_void, SLICE, 0) };
                     let notified = NOTIFIED.with(|notified| notified.replace(false));
                     if front.sample(pid, notified) && events.send(Event::Wake).is_err() {
@@ -213,7 +181,6 @@ mod tests {
     #[test]
     fn wakes_on_app_activation_and_focus_notifications_only() {
         let mut front = Front::default();
-        // The first sample only records the frontmost app.
         assert!(!front.sample(Some(1), false));
         assert!(!front.sample(Some(1), false));
         assert!(front.sample(Some(1), true));

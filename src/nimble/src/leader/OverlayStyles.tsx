@@ -7,28 +7,19 @@ import { keyText } from "./menuKeys";
 import type { MenuStyle } from "./menuSettings";
 import type { MenuItem } from "./types";
 
-/** What every style shows of the open menu. */
 export interface MenuView {
   items: MenuItem[];
-  /** The leader's name, then each submenu on the path. */
   crumbs: string[];
-  /** How the leader is pressed, such as `Tap Right ⌘`, or empty. */
   trigger: string;
   feedback: string | null;
-  /** Whether the options show, as the leader's hint setting says. */
   showing: boolean;
-  /** Whether this is a read-only report of a run that failed after closing. */
   reporting: boolean;
-  /** The key whose item is about to run. */
   firing: string | null;
   platform: Platform;
   press: (key: string) => void;
 }
 
-/** The menu's body in the chosen style. */
 export default function MenuBody({ style, view }: { style: MenuStyle; view: MenuView }) {
-  // A failure reported after the menu closed gets the whole window, so a
-  // long reason is never cut short. Glass list already shows it in full.
   if (view.reporting && style !== "glassList") return <Report view={view} />;
   switch (style) {
     case "keyGrid":
@@ -63,7 +54,6 @@ function Feedback({ text }: { text: string | null }) {
   return text ? <p role="status" className="ov-fb" title={text}>{text}</p> : null;
 }
 
-/** The read-only report of a run that failed after the menu closed, in full. */
 function Report({ view }: { view: MenuView }) {
   return (
     <div className="ov-report">
@@ -82,13 +72,11 @@ function Wait({ view }: { view: MenuView }) {
   return <p className="ov-wait">Press a key, or <kbd className="kc xs">?</kbd> for options.</p>;
 }
 
-/** The keycap, label and type colour each style gives an item. */
 function itemParts(item: MenuItem, view: MenuView) {
   const kind = kindOf(item, view.platform);
   return { kind, cap: keyText(item.key, view.platform), label: labelOf(item), fire: view.firing === item.key };
 }
 
-/** A panel listing a row for each key, with its label and type. */
 function GlassList({ view }: { view: MenuView }) {
   return (
     <>
@@ -128,7 +116,6 @@ function GlassList({ view }: { view: MenuView }) {
   );
 }
 
-/** Keycaps at their places on the keyboard, rippling in from the middle. */
 function KeyGrid({ view }: { view: MenuView }) {
   const spots = gridSpots(view.items.map((item) => item.key));
   const at = (column: number, row: number) => ({ left: column * GRID_PITCH, top: row * GRID_PITCH });
@@ -151,7 +138,6 @@ function KeyGrid({ view }: { view: MenuView }) {
       <div className="ov-head">
         <Led />
         <Crumbs crumbs={view.crumbs} />
-        {/* Feedback shares the header line, so it never pushes the keys down. */}
         {view.feedback ? <Feedback text={view.feedback} /> : view.trigger && <span className="ov-trig">{view.trigger}</span>}
         <kbd className="kc xs">esc</kbd>
       </div>
@@ -178,7 +164,6 @@ function KeyGrid({ view }: { view: MenuView }) {
   );
 }
 
-/** A strip of labelled keycaps that rises and cascades in. */
 function Dock({ view }: { view: MenuView }) {
   return (
     <>
@@ -209,7 +194,6 @@ function Dock({ view }: { view: MenuView }) {
   );
 }
 
-/** Keys around a hub, spinning open from the centre. */
 function Ring({ view }: { view: MenuView }) {
   const count = view.items.length;
   const { tier, spots } = ringLayout(count);

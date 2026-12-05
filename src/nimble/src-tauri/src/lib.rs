@@ -14,18 +14,12 @@ pub mod tiling;
 mod update;
 pub mod workspace;
 
-/// The app's name and version, for the window footer.
-///
-/// Mirrored by `AppInfo` in `src/app/api.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppInfo {
     pub name: String,
     pub version: String,
 }
 
-/// Nimble's name and the version this binary was built as, so the page shows
-/// the version that is actually running. Not `pub`: a public command at the
-/// crate root clashes with the macros `#[tauri::command]` exports (E0255).
 #[tauri::command]
 fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
@@ -34,18 +28,13 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
     }
 }
 
-/// The version this build is: `tauri.conf.json`'s, which a release stamps
-/// and the updater compares. `Cargo.toml`'s stays at its placeholder.
 pub fn app_version(package: &tauri::PackageInfo) -> String {
     package.version.to_string()
 }
 
-/// Starts the app. Kept thin: each feature lives in its own module and only
-/// its commands are registered here.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // First, so a second launch reopens the running copy and exits.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             background::on_second_launch(app, &args);
         }))
@@ -129,7 +118,6 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Nimble")
         .run(|app, event| {
-            // Clicking the Dock icon reopens the main window on macOS.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 background::reopen(app);
@@ -140,9 +128,7 @@ pub fn run() {
                 }
                 tauri::RunEvent::Exit => {
                     bar::device::shutdown(app);
-                    // Give Caps Lock back before Nimble goes.
                     leader::hyper::restore(app);
-                    // Give windows their own borders back.
                     highlight::stop();
                 }
                 _ => {}

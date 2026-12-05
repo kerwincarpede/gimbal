@@ -5,7 +5,6 @@ import WindowRoot from "./app/WindowRoot";
 
 const which = new URLSearchParams(window.location.search).get("window");
 
-// The bar uses a black surface in either system appearance.
 if (which === "bar") {
   document.documentElement.classList.add("workspace-bar-window");
   document.documentElement.dataset.theme = "dark";

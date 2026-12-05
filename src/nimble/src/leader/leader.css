@@ -1,8 +1,6 @@
-/* Leader Cuts: two bands. Leaders and the keyboard map on top, the menu tree and the inspector below. */
 .lc { display: flex; flex-direction: column; height: 100%; }
 .lc-top { flex: none; display: grid; grid-template-columns: var(--panel-width) 9px minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .lc-left { padding: 24px 16px 24px 22px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-/* Nothing in the pane shrinks to fit: a long notice makes the pane scroll instead of being cut off. */
 .lc-left > * { flex: none; }
 .lc-left .lp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0; }
 .lc-left h1 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.04em; line-height: 1.15; }
@@ -13,7 +11,6 @@
 .lc-bottom.folded { grid-template-columns: minmax(0, 1fr) 44px; }
 .lc-tree { overflow: auto; padding: 16px 20px 28px; min-width: 0; display: flex; flex-direction: column; gap: 10px; transition: padding-bottom var(--d3) var(--ease); }
 .lc-tree > * { flex: none; }
-/* The Details column: full height down the right of the lower band, folding to a rail. */
 .lc-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chrome); border-left: 1px solid var(--line); animation: details-in var(--d2) var(--ease); }
 .lc-col-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px 0 20px; font-size: 12.5px; font-weight: 600; color: var(--ink-3); }
 .lc-fold { width: 28px; height: 28px; }
@@ -24,7 +21,6 @@
 .lc-insp > * { flex: none; }
 .hyper-heading { display: inline-flex; align-items: center; gap: 8px; }
 .app.dirty:has(.savebar.show) .lc-tree, .app.dirty:has(.savebar.show) .lc-insp { padding-bottom: 92px; }
-/* Autosave warnings in the leaders column: stays hidden while clean, and wraps the full reason when blocked. */
 .save-state { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); font-size: 12.5px; line-height: 1.45; color: var(--warn); text-wrap: pretty; animation: pop-in 160ms var(--ease); }
 .save-state svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
 .save-why { min-width: 0; overflow-wrap: anywhere; }
@@ -36,7 +32,6 @@
 .leaders-stack { display: grid; gap: 8px; }
 .leaders { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .leaders:empty { display: none; }
-/* Every leader's row is the same height, room for its name, a line of description and its summary. */
 .ldr { width: 100%; min-height: 84px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 8px 12px 12px; border: 0; border-radius: 12px; background: transparent; text-align: left; }
 .ldr-row { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color var(--d2) var(--ease), box-shadow var(--d2) var(--ease); animation: tile-in var(--d3) var(--ease) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
 .ldr-row:hover { border-color: var(--line-2); }
@@ -49,7 +44,6 @@
 .ldr-txt small { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wi-warn { color: var(--warn); display: inline-grid; }
 
-/* The keyboard map. */
 .map-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .map-head h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
 .map-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -61,7 +55,6 @@
 .crumbs .sep { color: var(--ink-3); font-size: 12px; padding: 0 2px; }
 .kind-tags { display: flex; gap: 4px; flex-wrap: wrap; }
 .map-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-/* The keyboard picker: a chip naming the map's keyboard, with a menu of the keyboards this platform offers. */
 .kb-pick { position: relative; }
 .kb-pick .chip-t { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .kb-pick .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 450; white-space: nowrap; transition: background var(--d1), color var(--d1); }
@@ -87,32 +80,19 @@
 .ty-rearrange, .ty-reapply { --tc: var(--ty-rearrange); }
 .ty-menu { --tc: var(--ty-menu); }
 .kbwrap { container-type: inline-size; position: relative; }
-/* What the map's column holds besides the keys, until BandSplit measures it. */
 .lc { --map-chrome: 215px; }
-/*
- * Keys fit the room the map has: its width, and the height the top band
- * allows (--map-room) less the header, padding, leaders strip and hint
- * around the keys. They stop at 76px. A short band shrinks them down to
- * 24px, keeping the whole map in view; below that the map's column scrolls.
- * A narrow band stops them at 38px and the board scrolls sideways.
- */
 .kbmap { --fit-w: calc((100cqw - 38px) / var(--cols)); --fit-h: calc((var(--map-room, 100000px) - var(--map-chrome)) / (var(--rows) + 0.75)); --p: max(24px, min(76px, var(--fit-h), max(38px, var(--fit-w)))); overflow-x: auto; overscroll-behavior-x: contain; min-width: 0; --gap: max(3px, calc(var(--p) * 0.1)); --u: calc(var(--p) - var(--gap)); display: grid; gap: 7px; padding: 24px 18px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); transition: border-color var(--d2) var(--ease); }
 .kbmap.inmenu { border-color: var(--accent-edge); }
 .kbmap.enter { animation: mapIn var(--d3) var(--ease); }
 @keyframes mapIn { from { opacity: 0; transform: translateX(var(--from, 14px)); } }
 .kbrow { display: flex; gap: 6px; flex-wrap: nowrap; }
-/* The full-size board: each key sits at its --x, --y in key widths, --w wide and --h tall. */
-/* Keys grow to fit the map's width, up to a comfortable size, and never shrink below a readable one: a narrow window scrolls the board sideways instead. */
 .kbfull { position: relative; margin-inline: auto; width: calc(var(--cols) * var(--p)); height: calc(var(--rows) * var(--p)); }
 .kbmap .kbfull .kk { position: absolute; left: calc(var(--x) * var(--p)); top: calc(var(--y) * var(--p)); width: calc(var(--w) * var(--p) - var(--gap)); height: calc(var(--h) * var(--p) - var(--gap)); }
-/* A short key, such as a laptop's function row or half-height arrows, shows only its legend. */
 .kbfull .kk.short .kk-l { top: 50%; transform: translateY(-50%); font-size: max(10px, calc(var(--u) * 0.22)); }
 .kbfull .kk.short .kk-n, .kbfull .kk.short .kk-sub { display: none; }
 .kbrow.spec { padding-top: 8px; margin-top: 2px; border-top: 1px dashed var(--line-2); flex-wrap: wrap; align-items: center; }
-/* The leaders strip: a row under the board, or a column beside it when the map is wide. */
 .kbside-h { display: none; font-size: 11.5px; font-weight: 600; color: var(--ink-3); align-items: center; gap: 6px; }
 @container (min-width: 880px) {
-  /* Wide maps use the room beside the board for the leaders, freeing the row under it for bigger keys. */
   .kbmap { --rail: clamp(118px, 14cqw, 180px); --fit-w: calc((100cqw - 52px - var(--rail)) / var(--cols)); grid-template-columns: var(--rail) minmax(0, 1fr); column-gap: 14px; align-items: start; }
   .kbmap > .kbfull { grid-column: 2; grid-row: 1; }
   .kbmap > .kbrow.other { grid-column: 2; grid-row: 2; }
@@ -120,9 +100,7 @@
   .kbmap > .kbrow.spec .kk { width: 100%; min-width: 0; height: auto; min-height: calc(var(--u) * 0.74); }
   .kbside-h { display: flex; }
 }
-/* Keys and their menus are controls, not text: a right-click or a drag never selects their labels. */
 .kbmap, .kpop, .kk-ghost { -webkit-user-select: none; user-select: none; }
-/* A key being dragged, the key it would land on, and the copy that follows the pointer. */
 .kk.lifted { opacity: 0.35; }
 .kk.drop-to { background: var(--accent-soft); border-style: solid; border-color: var(--accent); }
 .kk.swap-to { outline: 2.5px dashed var(--accent); outline-offset: 2px; }
@@ -138,7 +116,6 @@
 .kk.lead .kk-l, .kk.olead .kk-l { position: static; font-size: calc(var(--u) * 0.24); }
 .kk.lead .kk-n, .kk.olead .kk-n { position: static; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .kk-l { position: absolute; top: calc(var(--u) * 0.1); left: calc(var(--u) * 0.13); font: 600 max(11px, calc(var(--u) * 0.26)) / 1 var(--mono); color: var(--ink); }
-/* One line with an ellipsis, so a long label never climbs into the key's legend; the full label is the key's tooltip. */
 .kk-n { position: absolute; left: calc(var(--u) * 0.09); right: calc(var(--u) * 0.06); bottom: calc(var(--u) * 0.08); font-size: max(9px, calc(var(--u) * 0.158)); font-weight: 600; line-height: 1.08; overflow: hidden; color: var(--ink); text-align: left; display: block; white-space: nowrap; text-overflow: ellipsis; font-stretch: 78%; letter-spacing: -0.01em; }
 .kk.tight .kk-l { right: calc(var(--u) * 0.06); font-size: max(9px, calc(var(--u) * 0.2)); letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; }
 .kk.wide .kk-n { -webkit-line-clamp: 1; white-space: nowrap; text-overflow: ellipsis; display: block; }
@@ -153,7 +130,6 @@
 .kk.free:hover .kk-l { opacity: 0.3; }
 .kk:active, .kk.sel { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge), 0 1px 0 var(--key-edge); }
 .kk.sel { outline: 2.5px solid var(--accent); outline-offset: 2px; }
-/* A kind tag above the map fades every key of another kind. */
 .kk.dim { opacity: 0.26; }
 .kk.dim:hover { opacity: 0.6; }
 .kk.free.sel { transform: none; background: var(--accent-soft); border-style: solid; border-color: var(--accent); }
@@ -165,14 +141,12 @@
 .kk.na .kk-l { color: var(--ink-3); font-weight: 500; }
 .kk:disabled { cursor: default; }
 .kk.rsv:active, .kk.na:active, .kk.trig:active { transform: none; }
-/* A key menus can't use that opens a leader, or Caps Lock as Hyper: readable, not faded. */
 .kk.trig { cursor: default; }
 .kk.trig .kk-l { color: var(--ink); font-weight: 600; white-space: nowrap; }
 .kk-n.hyper-label { display: flex; align-items: center; gap: 3px; color: var(--ink-2); }
 .hyper-label > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .kk.hyper-trigger:not(:disabled) { cursor: pointer; }
 .kk.hyper-leader .kk-l { display: inline-flex; align-items: center; gap: 5px; }
-/* A key that opens a leader: an amber ring and a tag naming the leader, over whatever the key holds. */
 .kk.leadk { border-color: var(--signal-2); border-style: solid; outline: 2px solid var(--signal); outline-offset: 1px; opacity: 1; }
 .kk.oleadk { border-color: var(--ink-3); border-style: solid; outline: 1.5px dashed var(--ink-3); outline-offset: 1px; opacity: 1; }
 .kk.leadk.sel { outline-color: var(--signal-2); }
@@ -181,16 +155,13 @@
 .kk-ld.me { background: var(--signal); color: var(--signal-ink); border-color: var(--signal-2); }
 
 .kk.dup { border-color: var(--bad); outline: 2px solid var(--bad-soft); }
-/* Smaller keys keep one line of label, so it never runs into the legend. */
 @container (max-width: 900px) { .kbfull .kk-n { -webkit-line-clamp: 1; } }
 .kbhint { margin: 0 2px; font-size: 12.5px; color: var(--ink-3); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-/* The add menu floats over the page, so a key near the band's bottom never clips it. */
 .kpop { position: fixed; z-index: 30; top: 0; left: 0; width: 252px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--pop); padding: 4px; display: grid; gap: 1px; animation: pop-in var(--d1) var(--ease); transform-origin: top left; }
 .kp-h .kc { flex: none; }
 .kp-h { padding: 6px 8px 8px; font-size: 12.5px; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
 .kt { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 9px; height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; font-size: 13px; }
 .kt:hover, .kt:focus-visible { background: var(--fill); }
-/* The right-click menu on a key: icon, name and its shortcut. */
 .kpop.kctx { width: 210px; }
 .kctx .kt { grid-template-columns: 16px minmax(0, 1fr) auto; }
 .kctx .kt .i { width: 14px; height: 14px; color: var(--ink-2); }
@@ -202,7 +173,6 @@
 .tyb { width: 24px; height: 24px; flex: none; border-radius: 6px; display: grid; place-items: center; background: color-mix(in oklab, var(--tc) 14%, transparent); color: var(--tc); }
 .tyb .i { width: 13px; height: 13px; }
 
-/* The menu tree. */
 .tree-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 0 2px; }
 .add-pop { position: absolute; right: 0; top: 36px; z-index: 20; width: 280px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--pop); padding: 4px; display: grid; animation: pop-in var(--d1) var(--ease); transform-origin: top right; }
 .add-pop button { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
@@ -220,7 +190,6 @@
 .node-ic { display: grid; color: var(--tc, var(--ink-3)); }
 .node-label { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 0; background: transparent; padding: 0; text-align: left; }
 .node-meta { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
-/* The tree's first row: the leader's key, then what it is and how to use it. */
 .node.rootn { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); margin-bottom: 4px; }
 .node.rootn .root-key { min-width: 54px; height: 30px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
 .node.rootn .root-key.empty { color: var(--ink-3); }
@@ -234,7 +203,6 @@
 li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .dup-note { padding: 2px 6px 6px 56px; }
 
-/* The inspector. */
 .insp-key { display: flex; gap: 14px; align-items: center; }
 .insp-key b { display: block; font-size: 14px; font-weight: 600; }
 .insp-key small { color: var(--ink-3); font-size: 12px; }
@@ -248,7 +216,6 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .lc-insp .field > label, .lc-insp .label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .lc-insp input[type="text"], .lc-insp input[type="url"], .lc-insp select, .lc-insp textarea { background: var(--bg); }
 
-/* An empty leader's idea cards. */
 .ideas { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); animation: tile-in var(--d3) var(--ease); }
 .ideas h2 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.005em; }
 .idea-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -264,22 +231,17 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .lc-resizer { position: relative; display: grid; place-items: center; cursor: col-resize; touch-action: none; user-select: none; background: linear-gradient(to right, transparent 4px, var(--line) 4px 5px, transparent 5px); }
 .lc-resizer::after { content: ""; position: relative; width: 10px; height: 48px; border-radius: 999px; background: var(--chrome); border: 1px solid var(--line-2); box-shadow: 0 1px 3px var(--key-shade); transition: height var(--d1) var(--ease), border-color var(--d1) var(--ease); }
 .lc-resizer:is(:hover, :active, :focus-visible)::after { height: 60px; border-color: var(--accent); }
-/* The splitter under the keymap band: a strip over the band's bottom border with a grip. */
 .lc-split { position: relative; z-index: 2; flex: none; height: 9px; margin: -5px 0 -4px; display: grid; place-items: center; cursor: row-resize; touch-action: none; user-select: none; }
 .lc-split::after { content: ""; width: 48px; height: 10px; border-radius: 999px; background: var(--chrome); border: 1px solid var(--line-2); box-shadow: 0 1px 3px var(--key-shade); transition: width var(--d1) var(--ease), border-color var(--d1) var(--ease); }
 .lc-split:is(:hover, :active, :focus-visible)::after { width: 60px; border-color: var(--accent); }
 .lc-split:focus-visible { outline: none; }
 .lc.dragging { user-select: none; cursor: row-resize; }
 @media (min-width: 761px) {
-  /* The page is a size container so the map can size its keys to the top band's height. */
   .lc { container-type: size; }
-  /* --band is the keymap band's share of the page, set by the splitter below it. */
   .lc-top { --map-room: calc(var(--band, 0.65) * 100cqh); height: calc(var(--band, 0.65) * 100%); overflow-y: auto; grid-template-rows: minmax(0, 1fr); }
-  /* Each column scrolls by itself: keys at their smallest leave the rest of the map a scroll away, above the splitter. */
   .lc-top > .lc-left, .lc-top > .lc-centre { overflow-y: auto; overscroll-behavior-y: contain; }
   .lc-top:only-child { --map-room: 100cqh; height: auto; max-height: 100%; }
 }
-/* Narrow windows stack: leaders, map, tree, inspector. */
 @media (max-width: 760px) {
   .lc { height: auto; }
   .lc-resizer, .lc-split { display: none; }
@@ -295,16 +257,13 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
   .idea-grid { grid-template-columns: 1fr; }
 }
 
-/* A leader's row with its Edit control, and the leader dialogue. */
 .ldr-row { position: relative; }
 .ldr-row .ldr { padding-right: 40px; }
 .ldr-edit { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); color: var(--ink-3); }
 .ldr-row:hover .ldr-edit, .ldr-edit:focus-visible { color: var(--ink); }
-/* A Hyper shortcuts row whose key needs attention says why. */
 .ldr-desc.ldr-warn { color: var(--warn); -webkit-line-clamp: 2; }
 .dlg.ldr-dlg { width: min(640px, 100%); height: auto; max-height: 100%; }
 .ldr-dlg-body { gap: 14px; }
-/* Hyper key settings rows inside Configure Hyper key. */
 .hyper-list { display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
 .hyper-row { display: grid; gap: 6px; padding: 13px 15px; }
 .hyper-row + .hyper-row { border-top: 1px solid var(--line); }
@@ -312,7 +271,6 @@ li.dragging > .node { background: var(--surface); box-shadow: var(--pop); }
 .hyper-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 0; }
 .hyper-help { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); text-wrap: pretty; }
 .hyper-select { width: auto; min-width: 170px; background: var(--bg); }
-/* A rule above the hints, drawn by the field itself: a bare <hr> collapsed to a dot in the dialogue's flex column. */
 .hints-field { padding-top: 14px; border-top: 1px solid var(--line); }
 .quick-keys .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {

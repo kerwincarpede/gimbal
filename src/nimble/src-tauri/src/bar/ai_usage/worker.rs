@@ -1,6 +1,3 @@
-//! The one worker behind every display's AI usage widget. It schedules checks
-//! off the main thread and emits only when a visible reading changes.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -46,7 +43,6 @@ fn shared(app: &AppHandle) -> Arc<Shared> {
     Arc::clone(&app.state::<Arc<Shared>>())
 }
 
-/// Starts one worker for all displays.
 pub(in crate::bar) fn start(app: &AppHandle) {
     let (messages, inbox) = channel();
     let shared = Arc::new(Shared {
@@ -89,7 +85,6 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
                 schedule.configure(&settings.providers);
                 let mut state = shared.state.lock().unwrap();
                 changes.include(state.configure(&settings, unix));
-                // A reading saved before a restart counts as checked then.
                 for &id in &settings.providers {
                     if let Some(at) = state.checked_at(id.id())
                         && let Ok(age) = u64::try_from(unix - at)
@@ -145,8 +140,6 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
     }
 }
 
-/// Where the last good readings are kept between runs: percentages, reset
-/// times and plan names only, never a credential.
 fn saved_path(app: &AppHandle) -> std::path::PathBuf {
     app.state::<crate::runtime::RuntimeState>()
         .data_folder()
@@ -160,7 +153,6 @@ fn load_saved(app: &AppHandle) -> super::model::Readings {
         .unwrap_or_default()
 }
 
-/// Saves the readings through a temporary file, so a crash never leaves half a file.
 fn save(app: &AppHandle, readings: &super::model::Readings) {
     let path = saved_path(app);
     let temporary = path.with_extension("json.tmp");
@@ -172,12 +164,8 @@ fn save(app: &AppHandle, readings: &super::model::Readings) {
     }
 }
 
-/// The longest a provider check may run before the panel stops waiting for it.
 const CHECK_LIMIT: Duration = Duration::from_secs(45);
 
-/// Waits for a check's answer for at most `limit`. A check that never answers
-/// is reported as timed out, so the schedule can clear it and run again; a
-/// check whose thread vanished without answering is unavailable.
 fn wait_for_check(
     finished: &Receiver<Result<Reading, Error>>,
     limit: Duration,
@@ -194,10 +182,6 @@ fn start_check(shared: &Shared, job: Job) {
     if std::thread::Builder::new()
         .name(format!("bar-ai-{}", job.0.id()))
         .spawn(move || {
-            // A hung check must still end, or Refresh would read "Checking…"
-            // for good. The check runs on its own thread, which is left to
-            // finish by itself after the limit. A panic is not caught: the
-            // release build aborts on panic, so a check must not panic.
             let (done, finished) = channel();
             let id = job.0;
             let _ = std::thread::Builder::new()
@@ -236,7 +220,6 @@ fn send(app: &AppHandle, label: &str, usage: &Usage) {
     let _ = app.emit_to(label, &event, usage);
 }
 
-/// Wakes or parks the interval timer as displays start or stop showing the widget.
 pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
     let shared = shared(app);
     if shared.visible.swap(visible, Ordering::Relaxed) != visible {
@@ -244,12 +227,10 @@ pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
     }
 }
 
-/// Whether the user added any provider to check.
 pub(in crate::bar) fn configured(app: &AppHandle) -> bool {
     !settings(app).providers.is_empty()
 }
 
-/// Whether a display shows the opt-in AI usage widget.
 pub(in crate::bar) fn shows_widget(display: &crate::bar::Display) -> bool {
     display
         .widgets
@@ -257,7 +238,6 @@ pub(in crate::bar) fn shows_widget(display: &crate::bar::Display) -> bool {
         .any(|widget| widget.id == WIDGET && widget.enabled)
 }
 
-/// Whether a returned bar or a newly enabled widget has a ring to catch up on.
 pub(in crate::bar) fn needs_catch_up(
     before: Option<&crate::bar::Display>,
     after: &crate::bar::Display,
@@ -265,29 +245,24 @@ pub(in crate::bar) fn needs_catch_up(
     before.is_none_or(|display| !shows_widget(display)) && shows_widget(after)
 }
 
-/// The cached state for a bar, with providers only when its panel is open.
 pub(super) fn current(app: &AppHandle, label: &str) -> Usage {
     let detail = crate::bar::macos::has_detail(app, label, crate::bar::panels::PanelId::AiUsage);
     shared(app).state.lock().unwrap().usage(detail)
 }
 
-/// The cached state with every provider's readings, without checking anything.
 pub(super) fn current_with_providers(app: &AppHandle) -> Usage {
     shared(app).state.lock().unwrap().usage(true)
 }
 
-/// Sends a bar its cached state.
 pub(in crate::bar) fn send_current(app: &AppHandle, label: &str) {
     send(app, label, &current(app, label));
 }
 
-/// Gives a newly opened panel its readings and checks providers outside the cooldown.
 pub(in crate::bar) fn catch_up_panel(app: &AppHandle, label: &str) {
     send_current(app, label);
     let _ = shared(app).messages.send(Message::Panel);
 }
 
-/// Queues a manual check without waiting for credentials or network calls.
 pub(super) fn refresh(app: &AppHandle) -> Result<(), String> {
     shared(app)
         .messages
@@ -302,7 +277,6 @@ mod tests {
 
     #[test]
     fn a_check_that_never_answers_times_out_and_frees_its_provider() {
-        // The sender stays alive and silent, as a hung check does.
         let (_hung, finished) = channel::<Result<Reading, Error>>();
         let result = wait_for_check(&finished, Duration::from_millis(10));
         assert!(matches!(result, Err(Error::TimedOut)));
@@ -313,7 +287,6 @@ mod tests {
         let jobs = schedule.start(Trigger::Refresh, true, Duration::from_secs(300), now);
         assert_eq!(jobs.len(), 1);
         assert!(schedule.running());
-        // The timed-out result finishes the job, so Refresh stops reading "Checking…".
         assert!(schedule.finish(jobs[0], false, now));
         assert!(!schedule.running());
     }

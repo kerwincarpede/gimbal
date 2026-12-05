@@ -39,7 +39,6 @@ function start(support: HighlightSupport = { backend: "macos", compositor: null,
 
 const lastSaved = (saved: () => { value: unknown }[]) => { const all = saved(); return all[all.length - 1]?.value as typeof DEFAULT_HIGHLIGHT; };
 
-/** Opens one of Focus's tabs, and with Customise, one of its parts. */
 function show(tab: "Presets" | "Customise" | "When it shows", part?: "Shape" | "Colour" | "Effects") {
   fireEvent.click(screen.getByRole("tab", { name: tab }));
   if (part) fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${part}`) }));
@@ -88,7 +87,6 @@ describe("FocusPage", () => {
     expect(screen.getByText("Custom", { selector: "b" })).toBeInTheDocument();
     fireEvent.click(within(presets).getByRole("radio", { name: "Aura" }));
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ mark: "aura", width: 4 }));
-    // Custom is still there, holding the width you chose.
     fireEvent.click(within(presets).getByRole("radio", { name: "Custom" }));
     await waitFor(() => expect(lastSaved(saved)).toMatchObject({ mark: "frame", width: 7 }));
     expect(within(presets).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
@@ -109,7 +107,6 @@ describe("FocusPage", () => {
     const presets = screen.getByRole("radiogroup", { name: "Presets" });
     expect(within(presets).getByRole("radio", { name: "Bold corners" })).toHaveAttribute("aria-checked", "true");
     expect(within(presets).queryByRole("radio", { name: "Custom" })).toBeNull();
-    // Saving again under the same name replaces it.
     show("Customise");
     fireEvent.change(screen.getByRole("slider", { name: "Width" }), { target: { value: "8" } });
     fireEvent.click(await screen.findByRole("button", { name: "Save as preset" }));
@@ -120,7 +117,6 @@ describe("FocusPage", () => {
     show("Presets");
     fireEvent.click(screen.getByRole("button", { name: "Delete bold corners" }));
     await waitFor(() => expect(lastSaved(saved).presets).toEqual([]));
-    // The look stays, now as Custom.
     expect(within(screen.getByRole("radiogroup", { name: "Presets" })).getByRole("radio", { name: "Custom" })).toHaveAttribute("aria-checked", "true");
   });
 
@@ -141,7 +137,6 @@ describe("FocusPage", () => {
     const windows = preview.querySelectorAll(".focus-window");
     const focused = windows[windows.length - 1];
     expect(focused.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The window sits inside its mark, as on screen.
     expect(within(preview).getByTestId("focus-window")).toHaveStyle({ left: "70px", top: "58px", width: "270px", height: "160px" });
     expect(mark).toHaveStyle({ left: "70px", top: "58px" });
     const dim = within(preview).getByTestId("highlight-dim");
@@ -170,7 +165,6 @@ describe("FocusPage", () => {
     await waitFor(() => expect(lastSaved(saved).width).toBe(7));
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Placement" })).getByRole("radio", { name: "Inside" }));
     fireEvent.change(screen.getByRole("slider", { name: "Roundness" }), { target: { value: "4" } });
-    // Aura glows rather than fading out, so it has no blend: Frame has.
     show("Customise", "Colour");
     expect(screen.queryByRole("slider", { name: "Blend" })).toBeNull();
     fireEvent.change(screen.getByRole("slider", { name: "Opacity" }), { target: { value: "50" } });
@@ -253,7 +247,6 @@ describe("FocusPage", () => {
     start(undefined, { enabled: true, mark: "none", dimOthers: 40 });
     localStorage.setItem("nimble.focus.part", "colour");
     show("Customise");
-    // Colour has nothing to colour, so Effects is open instead.
     expect(screen.queryByRole("button", { name: /^Colour/ })).toBeNull();
     expect(screen.getByRole("button", { name: /^Effects/ })).toHaveAttribute("aria-expanded", "false");
     show("Customise", "Shape");
@@ -302,13 +295,11 @@ describe("FocusPage", () => {
     const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(0);
     try {
       start(undefined, { enabled: true });
-      // Nothing is drawn before the preview has a size.
       expect(screen.queryByTestId("focus-window")).toBeNull();
       width.mockReturnValue(223);
       height.mockReturnValue(130);
       act(() => resize());
       expect(screen.getByTestId("focus-window")).toHaveStyle({ left: "35px", top: "29px", width: "135px", height: "80px" });
-      // The same size again changes nothing.
       act(() => resize());
       expect(screen.getByTestId("focus-window")).toHaveStyle({ width: "135px" });
     } finally {

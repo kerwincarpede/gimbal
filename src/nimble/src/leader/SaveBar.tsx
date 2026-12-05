@@ -3,15 +3,6 @@ import { useToast } from "../app/toast";
 import { AUTOSAVE_DELAY_MS, useAutosave, useSaveBlock, useStatusShown } from "./useAutosave";
 import { useLeaders } from "./useLeaders";
 
-/**
- * Saves Leader Cuts. With Save changes automatically on (in Settings › Leader
- * menu), each change saves {@link AUTOSAVE_DELAY_MS} after the last edit,
- * staying quiet unless something blocks it, when the leaders column shows the
- * reason. With it off, or when autosave is blocked and Leader Cuts is not on
- * screen (such as after adding a key from Workspaces), the bar slides up while
- * there are edits, says what blocks saving, and offers Reload after an outside
- * edit.
- */
 export default function SaveBar() {
   const { config, dirty, saving, changedOutside, save, discard, reload } = useLeaders();
   const [autosave] = useAutosave();
@@ -24,7 +15,6 @@ export default function SaveBar() {
     if (!autosave || !dirty || saving || blocked) return;
     const timer = setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
-    // `config` restarts the wait on every edit.
   }, [autosave, dirty, saving, blocked, config, save]);
 
   const show = dirty && (!autosave || (blocked && !statusShown));

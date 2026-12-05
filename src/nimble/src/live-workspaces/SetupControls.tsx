@@ -2,18 +2,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { WorkspaceSnapshot } from "./api";
 import type { TilingSettings } from "./tiling";
 
-/** How long a field waits after the last change before it saves. */
 export const SAVE_AFTER_MS = 600;
 
-/**
- * A whole number of points that saves when you press Enter, leave the
- * field, or stop changing it for a moment, so the stepper arrows save too
- * where clicking them doesn't focus the field. Empty means "inherit" when
- * `optional`.
- */
 export function NumberField({ label, accessibleName, value, placeholder, onCommit, disabled, optional = false, unit = "pt", hideLabel = false, bold = false, max = 5000 }: {
   label: string;
-  /** A fuller name for assistive tech when the visible label is short, such as "HISENSE Top". */
   accessibleName?: string;
   value: number | undefined;
   placeholder?: number;
@@ -23,15 +15,12 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
   unit?: string;
   hideLabel?: boolean;
   bold?: boolean;
-  /** The largest whole number it accepts. */
   max?: number;
 }) {
   const shown = value === undefined ? "" : String(value);
   const [draft, setDraft] = useState(shown);
   const [base, setBase] = useState(shown);
   const [invalid, setInvalid] = useState(false);
-  // The text last sent while showing a value, so leaving the field after
-  // Enter or a pause doesn't save it twice.
   const sent = useRef<{ text: string; from: string } | null>(null);
   if (base !== shown) {
     setBase(shown);
@@ -51,7 +40,6 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
     const text = input.value.trim();
     const number = text ? Number(text) : null;
     if (input.validity.badInput || (number === null ? !optional : !Number.isInteger(number) || number < 0 || number > max)) {
-      // A half-typed value waits for Enter or leaving the field to be called out.
       if (!quietly) setInvalid(true);
       return;
     }
@@ -89,7 +77,6 @@ export function NumberField({ label, accessibleName, value, placeholder, onCommi
   );
 }
 
-/** A radio group of cards, each with a title and a sentence. */
 export function ChoiceCards<T extends string>({ label, value, options, onChange, disabled }: {
   label: string;
   value: T;
@@ -112,15 +99,9 @@ export function ChoiceCards<T extends string>({ label, value, options, onChange,
   );
 }
 
-/** What every setup screen gets from the Workspaces page. */
 export interface SetupProps {
   snapshot: WorkspaceSnapshot;
   saveStatus: ReactNode;
-  /** Saving, or a file a save would write has a problem. */
   disabled: boolean;
-  /**
-   * Saves the tiling namespace as `update` changes the latest saved copy,
-   * one save at a time; resolves false when the save failed.
-   */
   save: (update: (current: TilingSettings) => TilingSettings) => Promise<boolean>;
 }

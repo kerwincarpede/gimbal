@@ -1,6 +1,3 @@
-//! Native capture decisions are synchronous. Hooks keep their OS event in a
-//! local buffer while the gate decides whether to pass, replay or consume it.
-
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "windows")]
@@ -18,7 +15,6 @@ use tauri_plugin_global_shortcut::Code;
 use super::model::{LeaderTrigger, TriggerMode, native_code};
 use super::{LeaderState, TRIGGER_STATUS_EVENT, activate_native, choose_native, lock};
 
-/// The kind of desktop session determines the available capture route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Session {
     Macos,
@@ -27,7 +23,6 @@ pub enum Session {
     Wayland,
 }
 
-/// Distinguishes Linux desktop sessions without opening a display connection.
 pub fn session_from(wayland_display: Option<&str>, session_type: Option<&str>) -> Session {
     if cfg!(target_os = "macos") {
         Session::Macos
@@ -40,7 +35,6 @@ pub fn session_from(wayland_display: Option<&str>, session_type: Option<&str>) -
     }
 }
 
-/// The desktop session Nimble is running in now.
 pub fn session() -> Session {
     session_from(
         std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
@@ -48,7 +42,6 @@ pub fn session() -> Session {
     )
 }
 
-/// Live Hyper key behaviour for the native event tap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HyperRuntime {
     pub key: super::hyper::HyperKey,
@@ -60,18 +53,14 @@ pub struct HyperRuntime {
 #[derive(Default)]
 struct Rules {
     bindings: HashMap<Code, LeaderTrigger>,
-    /// The keys of the menu each binding's path opens, which can be pressed
-    /// while its trigger is held to choose straight away.
     chords: HashMap<Vec<String>, HashSet<String>>,
     version: u64,
     cancelled: u64,
     paused: bool,
     menu_open: bool,
-    /// Active Hyper key configuration, if live.
     hyper: Option<HyperRuntime>,
 }
 
-/// Native capabilities and bindings shared with the hook thread.
 #[derive(Clone, Default)]
 pub struct NativeInput {
     rules: Arc<Mutex<Rules>>,
@@ -167,8 +156,6 @@ impl NativeInput {
         }
     }
 
-    /// The menu keys that pick an item while a trigger is held, by the
-    /// path each binding opens.
     pub(super) fn set_chords(&self, chords: HashMap<Vec<String>, HashSet<String>>) {
         lock(&self.rules).chords = chords;
     }
@@ -182,8 +169,6 @@ impl NativeInput {
         }
     }
 
-    /// Updates the live Hyper key configuration. Any change cancels a Hyper
-    /// gesture currently in progress.
     pub(super) fn set_hyper(&self, config: Option<HyperRuntime>) -> u64 {
         let mut rules = lock(&self.rules);
         if rules.hyper != config {
@@ -194,7 +179,6 @@ impl NativeInput {
         rules.version
     }
 
-    /// Installs Hyper and waits for the adapter to finish changing capture.
     #[cfg(not(target_os = "macos"))]
     pub(super) fn apply_hyper(&self, config: Option<HyperRuntime>) -> Result<(), String> {
         let _version = self.set_hyper(config);
@@ -232,7 +216,6 @@ impl NativeInput {
 struct Driver {
     input: NativeInput,
     activate: Arc<dyn Fn(Vec<String>, u64) + Send + Sync>,
-    /// Picks `key` in the menu at a path without showing the menu.
     choose: Arc<dyn Fn(Vec<String>, String, u64) + Send + Sync>,
     notify: Arc<dyn Fn() + Send + Sync>,
     #[cfg(target_os = "macos")]
@@ -267,8 +250,6 @@ impl Driver {
         let chords = binding.and_then(|binding| rules.chords.get(&binding.path));
         let response = gate.decide_with(event, binding, chords, Instant::now());
         let generation = rules.cancelled;
-        // The choice reads the rules again, so it starts only once they are
-        // unlocked.
         drop(rules);
         if let Some((path, key)) = gate.chosen.take() {
             (self.choose)(path, key, generation);
@@ -276,14 +257,11 @@ impl Driver {
         (response, generation)
     }
 
-    /// Returns the active Hyper key runtime settings, if Hyper is live.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     fn hyper_config(&self) -> Option<HyperRuntime> {
         lock(&self.input.rules).hyper
     }
 
-    /// One physical edge seen by the Hyper gate before the leader gate.
-    /// `hyper_key` marks the physical key (or the macOS remap target) used as Hyper.
     #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
     fn hyper_event(
         &self,
@@ -334,8 +312,6 @@ impl Driver {
     }
 }
 
-/// Starts native interception away from the app's UI thread. Wayland
-/// keeps keyboard input under the compositor and uses explicit shortcuts.
 pub fn start(app: &AppHandle) {
     let input = app.state::<LeaderState>().native.clone();
     let on_activate = app.clone();
@@ -383,8 +359,6 @@ pub fn start(app: &AppHandle) {
     );
 }
 
-/// Physical edge from the adapter. `key` is the adapter's raw key
-/// identifier, while `code` identifies a key Nimble can bind.
 #[derive(Debug, Clone, Copy)]
 struct KeyEvent {
     key: u32,
@@ -393,17 +367,14 @@ struct KeyEvent {
     repeat: bool,
     injected: bool,
     modified: bool,
-    /// The character the key types, where the adapter knows it.
     text: Option<char>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
     Pass,
-    /// Hold this original press in case it needs to be replayed.
     Defer,
     Consume,
-    /// Deliver the deferred press, followed by this event, in that order.
     Replay,
 }
 
@@ -426,33 +397,25 @@ struct Pending {
     key: u32,
     deadline: Option<Instant>,
     path: Vec<String>,
-    /// Keys of the menu at `path` that choose an item while this is held.
     chords: HashSet<String>,
 }
 
-/// A trigger still held after it chose an item: more of its menu keys
-/// choose again until it is released.
 struct Holding {
     key: u32,
     path: Vec<String>,
     chords: HashSet<String>,
 }
 
-/// Lifetime of one deferred key. Modifiers already held when it starts
-/// bypass capture; a second physical key also breaks a pending trigger.
 #[derive(Default)]
 struct InputGate {
     pending: Option<Pending>,
     down: HashSet<u32>,
     swallowed: HashSet<u32>,
     holding: Option<Holding>,
-    /// A menu key pressed while its trigger was held, as the trigger's path
-    /// and the key, for the driver to act on.
     chosen: Option<(Vec<String>, String)>,
     cancelled: u64,
 }
 
-/// The menu key `text` names in `chords`, if it chooses an item there.
 fn chord_key(chords: &HashSet<String>, text: Option<char>) -> Option<String> {
     let key = text?.to_string();
     chords.contains(&key).then_some(key)
@@ -469,8 +432,6 @@ impl InputGate {
         self.decide_with(event, binding, None, now)
     }
 
-    /// Decides one edge. `chords` are the menu keys of the menu `binding`
-    /// opens, which choose an item when pressed while it is held.
     fn decide_with(
         &mut self,
         event: KeyEvent,
@@ -484,8 +445,6 @@ impl InputGate {
         }
         if let Some(holding) = &self.holding {
             if holding.key == event.key {
-                // The trigger's press never reached an app, so neither do
-                // its repeats or its release.
                 if !event.down {
                     self.down.remove(&event.key);
                     self.holding = None;
@@ -536,8 +495,6 @@ impl InputGate {
             }
             if event.down && !repeat {
                 if let Some(key) = chord_key(&pending.chords, event.text) {
-                    // Held, not tapped: the key chooses in the menu, and
-                    // neither key reaches an app.
                     let Some(pending) = self.pending.take() else {
                         return Pass.into();
                     };
@@ -571,8 +528,6 @@ impl InputGate {
         Pass.into()
     }
 
-    /// Prunes keys from `down` that the OS no longer reports as physically held
-    /// after lock screen, UAC, or Secure Event Input drops a key-up.
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     fn reconcile_down(&mut self, mut is_down: impl FnMut(u32) -> bool) {
         if self.pending.is_none() && !self.down.is_empty() {
@@ -580,8 +535,6 @@ impl InputGate {
         }
     }
 
-    // The OS adapters save the original edge until this gesture resolves.
-    // A consumed repeat must leave the original press available for replay.
     #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     fn update_deferred<E>(
         &self,
@@ -617,19 +570,15 @@ impl InputGate {
                 self.swallowed.insert(holding.key);
             }
             if let Some(pending) = self.pending.take() {
-                // The press never left the hook. Swallow its eventual release
-                // too, instead of injecting an unmatched release on cancel.
                 self.swallowed.insert(pending.key);
             }
         }
     }
 }
 
-/// Maximum duration of a solo press that still counts as a Quick Press.
 #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 const QUICK_PRESS_MAX: Duration = Duration::from_millis(300);
 
-/// What a solo tap of the Hyper key should do on release.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 enum HyperTap {
@@ -639,30 +588,24 @@ enum HyperTap {
     ToggleCapsLock,
 }
 
-/// What the Hyper gate does with one edge.
 #[derive(Debug, PartialEq, Eq)]
 #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 enum HyperResponse {
-    /// Not Hyper's: the leader gate decides.
     Pass,
-    /// The Hyper key itself, which never reaches an app. A solo press may
-    /// perform the Quick Press action or open a Caps Lock leader.
-    Consume { tap: HyperTap },
-    /// Another key while Hyper is held: add the configured Hyper modifiers.
+    Consume {
+        tap: HyperTap,
+    },
     Chord {
         include_shift: bool,
         strip_right_control: bool,
     },
 }
 
-/// Tells a solo Hyper press from a chord. Each adapter delivers the
-/// resulting chord with its own keyboard API.
 #[derive(Default)]
 #[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 struct HyperGate {
     held: bool,
     chorded: bool,
-    /// A cancelled hold whose release must trigger nothing.
     stale: bool,
     pressed_at: Option<Instant>,
     cancelled: u64,
@@ -724,8 +667,6 @@ impl HyperGate {
         HyperResponse::Consume { tap }
     }
 
-    /// Clears a stuck `held` state when the OS reports the Hyper key is no
-    /// longer physically held (for example after Secure Input drops a key-up).
     #[cfg(any(test, target_os = "macos", target_os = "linux"))]
     fn reconcile_held(&mut self, still_down: bool) {
         if self.held && !still_down {
@@ -736,8 +677,6 @@ impl HyperGate {
         }
     }
 
-    /// A cancellation (menu opened, recording, rebinding, Hyper turned off)
-    /// ends any hold: later keys get no modifiers and the release triggers nothing.
     fn sync_cancel(&mut self, version: u64) {
         if self.cancelled != version {
             self.cancelled = version;
@@ -808,18 +747,15 @@ mod tests {
         assert_eq!(decide(&mut gate, typing(18, true, '1')), Consume);
         assert_eq!(gate.chosen.take(), Some((vec!["a".into()], "1".into())));
         assert_eq!(decide(&mut gate, typing(18, false, '1')), Consume);
-        // Still held: another menu key chooses again; others are typed.
         assert_eq!(decide(&mut gate, typing(19, true, '2')), Consume);
         assert_eq!(gate.chosen.take(), Some((vec!["a".into()], "2".into())));
         assert_eq!(decide(&mut gate, typing(19, false, '2')), Consume);
         assert_eq!(decide(&mut gate, typing(8, true, 'c')), Pass);
         assert_eq!(decide(&mut gate, typing(8, false, 'c')), Pass);
-        // The trigger's release opens nothing and reaches no app.
         let up = gate.decide_with(key(0, false), Some(&tap), Some(&menu), now);
         assert_eq!(up, Consume.into());
         assert!(gate.holding.is_none() && gate.chosen.is_none());
 
-        // A key the menu does not have is the ordinary shortcut, as before.
         assert_eq!(decide(&mut gate, key(0, true)), Defer);
         assert_eq!(decide(&mut gate, typing(8, true, 'c')), Replay);
         assert!(gate.chosen.is_none());
@@ -992,7 +928,6 @@ mod tests {
         let mut fast = trigger(TriggerMode::Hold);
         fast.hold_ms = 50;
 
-        // Rollover: another key pressed while Tab is pending replays Tab then the other key.
         assert_eq!(
             gate.decide(key(0, true), Some(&fast), start).decision,
             Decision::Defer
@@ -1004,7 +939,6 @@ mod tests {
                 .decision,
             Decision::Replay
         );
-        // Releasing Tab afterwards passes through without opening the menu.
         let release = gate.decide(
             key(0, false),
             Some(&fast),
@@ -1025,7 +959,6 @@ mod tests {
             Decision::Pass
         );
 
-        // Pressing Tab while another key is already down passes through immediately.
         assert_eq!(
             gate.decide(letter, None, start + Duration::from_millis(70))
                 .decision,
@@ -1043,7 +976,6 @@ mod tests {
         );
         gate.decide(letter_up, None, start + Duration::from_millis(85));
 
-        // Custom 50 ms hold activates at 50 ms, not 49 ms.
         assert_eq!(
             gate.decide(
                 key(0, true),
@@ -1068,7 +1000,6 @@ mod tests {
         let mut other = key(9, true);
         other.code = None;
         assert_eq!(gate.decide(other, None, at).decision, Decision::Pass);
-        // Simulate a missed key-up before cancel (e.g. menu transition or focus switch).
         gate.sync_cancel(1);
         assert_eq!(
             gate.decide(key(0, true), Some(&tap), at).decision,
@@ -1090,7 +1021,6 @@ mod tests {
             choose: {
                 let input = input.clone();
                 let chosen = chosen.clone();
-                // A choice reads the rules again, as the real one does.
                 Arc::new(move |path, key, generation| {
                     let unlocked = input.rules.try_lock().is_ok();
                     lock(&chosen).push((path, key, generation, unlocked));
@@ -1139,14 +1069,12 @@ mod tests {
 
         driver.capability(false, Some("Permission denied".into()));
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
-        // Identical capability update does not re-notify.
         driver.capability(false, Some("Permission denied".into()));
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
         driver.capability(true, None);
         assert_eq!(notifications.load(Ordering::SeqCst), 2);
         assert!(input.capability().available);
 
-        // Shortcut-only triggers are ignored by native bindings; hold/tap are tracked.
         input.configure(&[
             LeaderTrigger {
                 key: "Control+Alt+Space".into(),
@@ -1167,7 +1095,6 @@ mod tests {
             Decision::Defer
         );
 
-        // Pausing for recording cancels pending key and stops capturing new presses.
         input.pause(true);
         assert_eq!(
             driver.event(&mut gate, key(0, false)).0.decision,
@@ -1179,7 +1106,6 @@ mod tests {
         );
         driver.event(&mut gate, key(0, false));
 
-        // Unpausing restores tap capture; opening the menu suspends it again.
         input.pause(false);
         assert_eq!(
             driver.event(&mut gate, key(0, true)).0.decision,
@@ -1206,7 +1132,6 @@ mod tests {
 
     #[test]
     fn a_saved_hold_tab_leader_passes_short_taps_and_opens_when_held() {
-        // The leader as the editor saves it after recording Hold Tab.
         let saved: super::super::model::LeaderConfig = serde_json::from_value(serde_json::json!({
             "leaders": [{
                 "id": "tab",
@@ -1220,7 +1145,6 @@ mod tests {
         .unwrap();
         saved.validate_bindings().unwrap();
 
-        // Recording pauses capture; saving applies the bindings and ends it.
         let input = NativeInput::default();
         input.pause(true);
         input.configure(&saved.bindings(true));
@@ -1232,7 +1156,6 @@ mod tests {
         );
         let binding = binding.as_ref();
 
-        // A short Tab still reaches the app in front, to move focus there.
         let mut gate = InputGate::default();
         let start = Instant::now();
         assert_eq!(
@@ -1245,7 +1168,6 @@ mod tests {
             Decision::Replay
         );
 
-        // Holding it opens the saved leader once and keeps its release.
         let held = start + Duration::from_millis(500);
         assert_eq!(
             gate.decide(key(0, true), binding, held).decision,
@@ -1272,7 +1194,6 @@ mod tests {
         other.code = None;
         assert_eq!(gate.decide(other, None, at).decision, Decision::Pass);
 
-        // While key 9 is genuinely held, reconcile keeps it and Tab passes through as rollover.
         gate.reconcile_down(|held| held == 9);
         assert_eq!(
             gate.decide(key(0, true), Some(&tap), at).decision,
@@ -1280,14 +1201,11 @@ mod tests {
         );
         gate.decide(key(0, false), Some(&tap), at);
 
-        // Once the OS reports key 9 is no longer held (missed key-up after lock/UAC/Secure Input),
-        // reconcile prunes it so the next trigger press defers and activates normally.
         gate.reconcile_down(|_| false);
         assert_eq!(
             gate.decide(key(0, true), Some(&tap), at).decision,
             Decision::Defer
         );
-        // Active pending state is not cleared by reconcile_down.
         gate.reconcile_down(|_| false);
         assert_eq!(
             gate.decide(key(0, false), Some(&tap), at).open,
@@ -1337,7 +1255,6 @@ mod tests {
             consume(HyperTap::OpenLeader(vec!["caps".into()]))
         );
 
-        // Held with K: K gets all four modifiers, and the release opens nothing.
         assert_eq!(
             gate.decide_at(true, true, false, Some(&leader), cfg, start),
             consume(HyperTap::None)
@@ -1349,7 +1266,6 @@ mod tests {
             consume(HyperTap::None)
         );
 
-        // Released before K is: K's release is ordinary again.
         gate.decide_at(true, true, false, Some(&leader), cfg, start);
         assert_eq!(gate.decide_at(false, true, false, None, cfg, start), chord);
         assert_eq!(
@@ -1361,7 +1277,6 @@ mod tests {
             HyperResponse::Pass
         );
 
-        // A hold released without a chord is longer than a quick tap.
         gate.decide_at(true, true, false, Some(&leader), cfg, start);
         assert_eq!(
             gate.decide_at(
@@ -1375,7 +1290,6 @@ mod tests {
             consume(HyperTap::None)
         );
 
-        // Without a Caps Lock leader a tap is just swallowed.
         gate.decide_at(true, true, false, None, cfg, start);
         assert_eq!(
             gate.decide_at(true, false, false, None, cfg, start),
@@ -1393,7 +1307,6 @@ mod tests {
             secure_input: true,
             ..default_hyper()
         };
-        // Quick solo press fires Escape.
         gate.decide_at(true, true, false, None, esc_cfg, start);
         assert_eq!(
             gate.decide_at(
@@ -1408,7 +1321,6 @@ mod tests {
                 tap: HyperTap::SendEscape
             }
         );
-        // A long hold released without a chord does not fire Escape.
         gate.decide_at(true, true, false, None, esc_cfg, start);
         assert_eq!(
             gate.decide_at(
@@ -1423,7 +1335,6 @@ mod tests {
                 tap: HyperTap::None
             }
         );
-        // Chord carries include_shift=false and strip_right_control=true.
         gate.decide_at(true, true, false, None, esc_cfg, start);
         assert_eq!(
             gate.decide_at(false, true, false, None, esc_cfg, start),
@@ -1438,7 +1349,6 @@ mod tests {
                 tap: HyperTap::None
             }
         );
-        // CapsLock quick press toggles Caps Lock on a quick solo tap.
         let caps_cfg = HyperRuntime {
             quick_press: super::super::hyper::QuickPress::CapsLock,
             ..default_hyper()
@@ -1457,7 +1367,6 @@ mod tests {
                 tap: HyperTap::ToggleCapsLock
             }
         );
-        // Reconciling clears a stuck hold after a missed key-up.
         gate.decide_at(true, true, false, None, caps_cfg, start);
         gate.reconcile_held(false);
         assert_eq!(
@@ -1484,7 +1393,6 @@ mod tests {
                 tap: HyperTap::None
             }
         );
-        // A release with no press, as after capture is recreated, opens nothing.
         let mut fresh = HyperGate::default();
         assert_eq!(
             fresh.decide_at(true, false, false, Some(&leader), cfg, start),
@@ -1529,7 +1437,6 @@ mod tests {
         driver.open(Some(path), generation);
         assert_eq!(*lock(&activated), vec![vec!["caps".to_string()]]);
 
-        // While the menu is open or a key is being recorded, a tap opens nothing.
         input.menu(true);
         driver.hyper_event(&mut gate, true, true, false, None);
         assert_eq!(
@@ -1540,7 +1447,6 @@ mod tests {
         );
         input.menu(false);
 
-        // Turning Hyper off mid-hold ends it; keys are ordinary at once.
         driver.hyper_event(&mut gate, true, true, false, None);
         input.set_hyper(None);
         assert_eq!(

@@ -2,31 +2,21 @@ import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "re
 import { Icon } from "./icons";
 
 interface Props {
-  /** The heading, also the dialog's accessible name. */
   title: ReactNode;
   eyebrow?: ReactNode;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  /** Extra class on the panel, such as `set` for Settings. */
   className?: string;
-  /** Rows between the head and the body, such as step tabs. */
   below?: ReactNode;
   top?: boolean;
-  /** Whether a click outside closes it. Defaults to true. */
   scrimCloses?: boolean;
 }
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-/**
- * A modal over a scrim. It traps focus, closes with Esc, the close button or
- * a click outside (unless `scrimCloses` is false), and gives focus back to
- * where it was.
- */
 export default function Dialog({ title, eyebrow, onClose, children, footer, className = "", below, top, scrimCloses = true }: Props) {
   const panel = useRef<HTMLDivElement>(null);
-  // Each dialog's own, since one can open over another.
   const titleId = useId();
   const close = useRef(onClose);
   useEffect(() => {

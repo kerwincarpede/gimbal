@@ -2,12 +2,9 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { DEFAULT_PRESET, copyName, presetValues, storedPreset } from "./preset";
 
-// Tests run from src/nimble.
 const studio = JSON.parse(readFileSync("../../docs/design/workspace-bar-studio/settings.json", "utf8")) as { default: unknown };
 
 it("ships the studio's Default preset, inset from the side and with the capsules at the edges", () => {
-  // Nimble keeps the capsules clear of the display's top edge and of the dot
-  // macOS draws while recording.
   expect(DEFAULT_PRESET).toEqual({ ...(studio.default as object), inset: 6, edge: 28, capAlign: "edges" });
 });
 

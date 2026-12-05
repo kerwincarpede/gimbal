@@ -1,7 +1,5 @@
 use serde::Serialize;
 
-/// The latest shared reading, with its ordering token. Mirrors `DeviceReading`
-/// in `src/bar/device/api.ts`.
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Snapshot {
@@ -19,7 +17,6 @@ pub(super) struct Sample {
     pub display_awake: Option<DisplayAwake>,
 }
 
-/// The active display-sleep assertion, mirrored by `DeviceDisplayAwake`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct DisplayAwake {
@@ -27,19 +24,15 @@ pub(super) struct DisplayAwake {
     pub stop_chord: Option<String>,
 }
 
-/// The system-formatted clock, mirrored by `DeviceClock`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Clock {
     pub time: String,
     pub minute_ms: i64,
-    /// UTC offset at this minute, used for all local calendar labels.
     pub offset_seconds: i32,
-    /// Sunday = 0, as in JavaScript's Date.
     pub first_weekday: u8,
 }
 
-/// The internal battery, mirrored by `DeviceBattery`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Battery {
@@ -47,7 +40,6 @@ pub(super) struct Battery {
     pub power: Power,
 }
 
-/// What the battery is doing, mirrored by `DevicePower`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -58,7 +50,6 @@ pub(super) enum Power {
     PluggedIn,
 }
 
-/// The default output device, mirrored by `DeviceAudio`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Audio {
@@ -70,7 +61,6 @@ pub(super) struct Audio {
     pub mute_settable: bool,
 }
 
-/// A sound output the Volume panel can switch to, mirrored by `DeviceOutputChoice`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[serde(rename_all = "camelCase")]
@@ -79,21 +69,16 @@ pub(crate) struct OutputChoice {
     pub name: String,
 }
 
-/// The battery's wear, read only when the Battery panel opens. Mirrored by
-/// `DeviceBatteryHealth`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BatteryHealth {
     pub cycle_count: Option<u32>,
-    /// Full charge capacity as a percentage of the design capacity.
     pub max_capacity: Option<u8>,
     pub condition: Option<Condition>,
-    /// The battery's temperature in whole degrees Celsius.
     pub temperature: Option<u8>,
 }
 
-/// What macOS says about the battery, mirrored by `DeviceBatteryCondition`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[serde(rename_all = "camelCase")]
@@ -104,8 +89,6 @@ pub(crate) enum Condition {
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl BatteryHealth {
-    /// Reads the registry's numbers from the top level, then from the nested
-    /// `BatteryData` dictionary where newer macOS keeps them.
     pub(super) fn from_registry(
         top: impl Fn(&str) -> Option<i64>,
         nested: impl Fn(&str) -> Option<i64>,
@@ -123,9 +106,6 @@ impl BatteryHealth {
         )
     }
 
-    /// Works the panel's figures out from IOKit's raw values. `health` is
-    /// the power source's `BatteryHealth` and `health_condition` its
-    /// `BatteryHealthCondition`, which macOS sets only when service is due.
     pub(super) fn from_readings(
         cycle_count: Option<i64>,
         full_mah: Option<i64>,
@@ -139,7 +119,6 @@ impl BatteryHealth {
             .zip(design_mah.filter(|&design| design > 0))
             .filter(|&(full, _)| full >= 0)
             .map(|(full, design)| (100.0 * full as f64 / design as f64).round().min(100.0) as u8);
-        // The smart battery reports hundredths of a degree.
         let temperature = temperature_centi_c
             .filter(|centi| (0..=10_000).contains(centi))
             .map(|centi| (centi as f64 / 100.0).round() as u8);
@@ -172,7 +151,6 @@ mod tests {
             let map: HashMap<&'static str, i64> = pairs.iter().copied().collect();
             move |key: &str| map.get(key).copied()
         };
-        // Older shape: everything at the top level.
         let flat = BatteryHealth::from_registry(
             lookup(&[
                 ("CycleCount", 100),
@@ -189,8 +167,6 @@ mod tests {
             (flat.cycle_count, flat.max_capacity, flat.temperature),
             (Some(100), Some(90), Some(31))
         );
-        // Newer shape: the cycle count is on top, the capacities are nested,
-        // and the temperature is absent.
         let nested = BatteryHealth::from_registry(
             lookup(&[("CycleCount", 214)]),
             lookup(&[("AppleRawMaxCapacity", 4_550), ("DesignCapacity", 5_000)]),

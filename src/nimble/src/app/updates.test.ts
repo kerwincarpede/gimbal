@@ -16,7 +16,6 @@ import { mockCommands } from "../test/mockCommands";
 
 const INFO: UpdateInfo = { current: "0.3.0", version: "0.4.0", date: null, changes: [{ version: "0.4.0", items: ["Faster"] }] };
 
-/** An install_update fake that reports `steps` on the page's channel. */
 function reporting(steps: InstallProgress[]) {
   return ({ onProgress }: { onProgress: Channel<InstallProgress> }) => {
     for (const step of steps) onProgress.onmessage(step);

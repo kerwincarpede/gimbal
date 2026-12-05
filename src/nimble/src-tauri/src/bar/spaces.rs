@@ -1,6 +1,3 @@
-//! Tracks native full-screen Spaces between AppKit notifications. AppKit's
-//! window collection behaviour still applies if these optional calls are absent.
-
 use std::ffi::{CStr, c_void};
 use std::sync::OnceLock;
 
@@ -17,7 +14,6 @@ fn calls() -> Option<&'static Calls> {
     static CALLS: OnceLock<Option<Calls>> = OnceLock::new();
     CALLS
         .get_or_init(|| {
-            // SAFETY: The path names the system framework already used by AppKit.
             let library = unsafe {
                 libc::dlopen(
                     c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight".as_ptr(),
@@ -28,12 +24,9 @@ fn calls() -> Option<&'static Calls> {
                 return None;
             }
             let find = |name: &CStr| {
-                // SAFETY: The framework handle is live, and names are NUL-terminated.
                 let symbol = unsafe { libc::dlsym(library, name.as_ptr()) };
                 (!symbol.is_null()).then_some(symbol)
             };
-            // SAFETY: These signatures are the system calls used by existing macOS
-            // window managers. Missing calls leave AppKit in charge of visibility.
             unsafe {
                 Some(Calls {
                     connection: std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> i32>(
@@ -52,13 +45,11 @@ fn calls() -> Option<&'static Calls> {
         .as_ref()
 }
 
-/// Whether the display is showing a native full-screen app or split view.
 pub(super) fn is_full_screen(id: &str) -> bool {
     let Some(calls) = calls() else {
         return false;
     };
     let uuid = CFString::new(id);
-    // SAFETY: The display UUID stays live and this runs on the AppKit thread.
     unsafe {
         let connection = (calls.connection)();
         let space = (calls.current)(connection, uuid.as_concrete_TypeRef());

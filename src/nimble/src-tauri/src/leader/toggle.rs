@@ -1,9 +1,5 @@
-//! Pressing an app's key while that app is already in front hides it, so
-//! the app used before it comes back, as launchers such as Raycast do.
-
 use crate::runtime::action::{Action, AppId, Platform, Target};
 
-/// The app `action` opens on `platform`, when it opens an app.
 pub fn app_of(action: &Action, platform: Platform) -> Option<&AppId> {
     match action.targets.for_platform(platform) {
         Target::App { app } => Some(app),
@@ -11,15 +7,10 @@ pub fn app_of(action: &Action, platform: Platform) -> Option<&AppId> {
     }
 }
 
-/// Hides the app `action` opens when that app is the frontmost one, and
-/// says whether it did. Anything else, such as another app in front or a
-/// platform that cannot hide apps, leaves the action to open as usual.
 pub fn hide_if_frontmost(action: &Action, platform: Platform) -> bool {
     app_of(action, platform).is_some_and(hide_frontmost)
 }
 
-/// Whether two bundle IDs name the same app. Launch Services matches them
-/// without regard to case.
 pub fn same_bundle(left: &str, right: &str) -> bool {
     let (left, right) = (left.trim(), right.trim());
     !left.is_empty() && left.eq_ignore_ascii_case(right)
@@ -40,7 +31,6 @@ fn hide_frontmost(app: &AppId) -> bool {
         let Some(bundle) = front.bundleIdentifier() else {
             return false;
         };
-        // Hiding the frontmost app hands focus to the app behind it.
         same_bundle(&bundle.to_string(), id) && front.hide()
     })
 }

@@ -1,5 +1,3 @@
-//! The app in front, which the bar shows with its icon and name.
-
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
@@ -13,22 +11,15 @@ use serde::Serialize;
 #[cfg(target_os = "macos")]
 pub(in crate::bar) use macos::{current_front_app, is_running};
 
-/// The app in front. Mirrors `BarFrontApp` in `src/bar/api.ts`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct FrontApp {
     pub pid: i32,
     pub name: String,
     pub bundle_id: Option<String>,
-    /// A small PNG as a data URL.
     pub icon: Option<String>,
 }
 
-/// The app the bar shows after a change. Nimble itself never replaces it:
-/// clicking the bar or opening one of its panels can make Nimble the front
-/// app, and the bar keeps showing the app that was in front before. The kept
-/// app is dropped once it is no longer running, so the bar never shows an app
-/// that has gone.
 pub(super) fn shown_after(
     previous: &Option<FrontApp>,
     current: Option<FrontApp>,
@@ -41,11 +32,8 @@ pub(super) fn shown_after(
     }
 }
 
-/// Each app's icon by bundle ID, read once. `None` is kept too, so an app
-/// without an icon is not asked again.
 static ICONS: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
 
-/// The app's icon as a data URL. `read` runs only the first time.
 pub(super) fn cached_icon(
     bundle_id: &str,
     read: impl FnOnce() -> Option<Vec<u8>>,
@@ -61,7 +49,6 @@ pub(super) fn cached_icon(
     icon
 }
 
-/// A PNG as a `data:` URL the page can use as an image source.
 pub(super) fn data_url(png: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut url = String::from("data:image/png;base64,");
@@ -115,7 +102,6 @@ mod tests {
         let nimble = || Some(app(1, "Nimble"));
         assert_eq!(shown_after(&notes, nimble(), 1, |pid| pid == 7), notes);
         assert_eq!(shown_after(&notes, nimble(), 1, |_| false), None);
-        // An app that is in front is trusted, whatever the check says.
         assert_eq!(
             shown_after(&notes, Some(app(9, "Safari")), 1, |_| false),
             Some(app(9, "Safari"))

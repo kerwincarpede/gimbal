@@ -88,13 +88,11 @@ describe("Dialog", () => {
     fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
     expect(save).toHaveFocus();
 
-    // In the middle, Tab is left to the browser.
     name.focus();
     expect(fireEvent.keyDown(name, { key: "Tab" })).toBe(true);
     expect(fireEvent.keyDown(name, { key: "Tab", shiftKey: true })).toBe(true);
     expect(name).toHaveFocus();
 
-    // Other keys do nothing.
     fireEvent.keyDown(name, { key: "a" });
     expect(name).toHaveFocus();
   });
