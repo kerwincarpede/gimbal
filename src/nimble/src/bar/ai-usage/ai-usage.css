@@ -246,14 +246,6 @@
   border-block-start: 1px solid var(--ai-track);
 }
 
-.bar-ai-path {
-  overflow: hidden;
-  color: var(--ai-muted);
-  font: 11px/1.3 var(--bar-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .bar-ai-actions {
   display: flex;
   justify-content: flex-end;

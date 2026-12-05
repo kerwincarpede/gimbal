@@ -35,8 +35,7 @@ export function usage(overrides: Partial<AiUsage> = {}): AiUsage {
     revision: 1,
     summary: { ...noSummary, percent: 64, provider: "Claude", limit: "Weekly" },
     providers: null,
-    path: "/Users/me/.config/nimble/widgets/ai-usage.json",
-    refresh: { configured: true, running: false, error: null },
+    refresh: { configured: true, running: false },
     display: "lowest",
     ...overrides,
   };

@@ -29,7 +29,6 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
   },
   aiUsage: {
     title: "AI usage",
-    subtitle: "From your script's file",
     content: () => <AiUsagePanel />,
   },
   battery: {

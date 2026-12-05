@@ -1,84 +1,34 @@
 # AI usage
 
-The Workspace bar can show how much of your AI quotas is left. Nimble reads a small file that your own script writes. It never asks a provider for your usage, and it makes no network request of its own for this.
+On macOS, open **Bar** in Nimble's toolbar. Turn on **Show Workspace bar**, then turn on **AI usage** in a display's widgets. Add the providers you want Nimble to check. None is added by default, and you don't need a script or a token to paste.
 
-On macOS, open the **Bar** page in Nimble's toolbar, then turn on **AI usage** under a display's widgets. It is off until you do.
+| Provider | Sign in with | Where the limits come from |
+| --- | --- | --- |
+| Claude | Claude Code | Nimble uses Claude Code's saved login to check `https://api.anthropic.com/api/oauth/usage`. On macOS, Keychain may ask you to allow access. |
+| Codex | Codex CLI | Nimble asks the local app-server for `account/rateLimits/read`. The CLI uses ChatGPT's `https://chatgpt.com/backend-api/wham/usage` and, if needed, refreshes its login at `https://auth.openai.com/oauth/token`. |
+| GitHub Copilot | GitHub CLI (`gh auth login --hostname github.com`) | Nimble uses the saved GitHub login to check `https://api.github.com/copilot_internal/user`. Sign in with the GitHub account that has Copilot. |
+| Antigravity | Antigravity CLI (`agy`) | Nimble runs the CLI's `/usage` command. The CLI handles Google's quota service (`cloudcode-pa.googleapis.com`, including `v1internal:retrieveUserQuota`) and its own login at `https://oauth2.googleapis.com/token`. |
 
-## What you see
+Nimble sends the Claude and GitHub credentials only to their respective endpoints and never saves or logs them. The other checks use the tools you installed and the logins they already hold. **Remove** stops checks for that provider and clears its reading from the bar.
 
-- **The bar** shows a ring and a percentage: the lowest balance across your providers. The ring is amber below 30% or when any limit is behind pace, and red below 10%. With no reading, it says **AI —**.
-- **By provider**: choose **Bar → AI usage display → By provider** to show each provider's mark and its own lowest balance instead, in provider-id order. A provider without a mark of its own shows its initial, one without a reading shows **—**, and a stale reading is dimmed with its age. The tooltip names each provider and its limiting window. **Lowest balance** is the default. The choice is saved as `aiUsage.display` in `settings.toml`.
-- **The panel** opens from the ring. It shows the lowest balance, then each provider with its limits, the balance left and when each resets. Opening it shows only what Nimble last read; it never looks anything up.
-- **A pace line** is a white mark on each limit's bar. It sits at the balance you would have left if you used the limit evenly until it resets. A bar left of its line turns amber, whatever the balance, and its provider shows a warning such as "Weekly is 18% behind pace. At this rate it runs out on Saturday." The warning names the weekday, or the time when that is today.
-- **A stale reading** dims and shows its age. A provider with no limits says **No reading**, followed by its `error` if it wrote one.
+## When Nimble checks
 
-## The file
+- **Check interval** defaults to 5 minutes. Choose 1, 2, 5, 10, 15 or 30 minutes. Scheduled checks run only while a visible bar shows the **AI usage** widget.
+- Opening the panel checks each provider unless it was checked in the last 60 seconds.
+- **Refresh** checks all added providers without waiting for the interval.
 
-Nimble reads `~/.config/nimble/widgets/ai-usage.json` and watches its folder, so a change shows within a second. The folder does not need to exist when Nimble starts; Nimble looks again every minute while a bar is showing.
-
-```json
-{
-  "version": 1,
-  "updatedAt": 1780000000,
-  "providers": {
-    "claude": {
-      "name": "Claude",
-      "detail": "Max",
-      "checkedAt": 1780000000,
-      "limits": [
-        { "name": "Session", "group": "session", "remaining": 82, "resetsAt": 1780009000, "windowSeconds": 18000 },
-        { "name": "Weekly", "group": "week", "remaining": 40, "resetsAt": 1780350000, "windowSeconds": 604800 }
-      ]
-    },
-    "codex": { "checkedAt": 1780000000, "error": "Signed out", "limits": [] }
-  }
-}
-```
-
-All times are Unix seconds.
-
-| Field | Meaning |
-| --- | --- |
-| `version` | Must be `1`. Any other value counts as no reading. |
-| `updatedAt` | When your script wrote the file. Optional, and not shown. |
-| `providers` | An object keyed by a provider id. Providers appear in id order. |
-| `name` | Optional. What the panel calls the provider; the id when missing. |
-| `detail` | Optional. A short note beside the name, such as a plan. |
-| `checkedAt` | When the provider was last checked. A provider without one counts as stale. |
-| `error` | Optional. A message shown with the provider. With no limits it explains the missing reading. |
-| `limits` | The provider's quota windows. Each needs a `name` and `remaining`. |
-| `group` | Optional. A label for the kind of window, such as `session` or `week`. |
-| `remaining` | The balance left, from 0 to 100. Values outside that are clamped. |
-| `resetsAt` | When the window resets. |
-| `windowSeconds` | How long the window lasts. |
-
-A missing file, bad JSON, another `version` or no `providers` object all count as no reading. A provider or limit with the wrong shape is skipped, so one bad entry never hides the rest.
-
-## Stale readings
-
-A provider is stale when more than 15 minutes have passed since its `checkedAt`. Its limits dim, and the panel shows how long ago it was checked. The ring counts stale readings. If the lowest balance comes from a stale provider, the ring dims, dashes, and shows its age in place of the provider's name.
-
-Your own job keeps the file fresh between clicks. Nimble does not refresh on a schedule.
-
-## Pace
-
-For a limit with both `resetsAt` and `windowSeconds`:
-
-- **Pace** is 100 × (`resetsAt` − now) ÷ `windowSeconds`: the balance left if you used the limit evenly.
-- **Behind** is pace minus `remaining`. A limit is behind pace when it is a point or more under its line.
-- **Run-out** extrapolates the rate used so far. What you have used, spread over the time gone since the window began, projects when `remaining` reaches zero. A limit with no use yet, or a window that has just reset, has no run-out.
-
-A limit without `resetsAt` or `windowSeconds` has no pace line and is never behind pace.
-
-## Refresh
-
-**Refresh** at the foot of the panel runs a command you set in **Bar → AI usage refresh command**. It is saved as `aiUsage.refreshCommand` in `settings.toml`:
+The **Bar** page saves these choices in `settings.toml`:
 
 ```toml
 [aiUsage]
-refreshCommand = "~/bin/ai-usage --write"
+providers = ["claude", "codex", "copilot", "antigravity"]
+intervalMinutes = 5
+display = "lowest" # or "byProvider"
 ```
 
-The command runs through your shell, with the same time limit as a command key, only when you click Refresh. It never runs when the panel opens or on a schedule. Your script writes the file, and Nimble shows the new reading as soon as the file changes. The button is disabled with "Set a refresh command on the Bar page." until a command is set; select **Bar page** to open it. If the command cannot start or fails, the panel footer shows why.
+## What you see
 
-The command is yours: it may reach the network or not, exactly as any command you configure in Nimble.
+- **Lowest balance** shows a ring and the lowest remaining percentage across all providers. The ring is amber below 30% or when a limit is behind pace, and red below 10%. With no reading it says **AI —**.
+- **By provider** shows each provider's mark and lowest balance. The tooltip names the limiting window. Select the widget to see each limit, how much is left and when it resets.
+- **A pace line** marks how much would be left if you used a limit evenly. A reading to the left of the line is behind pace. The line needs both a reset time and a window length.
+- **Stale** means Nimble kept an older reading because a check failed or the reading is more than 15 minutes old (longer if the check interval is longer). The panel explains what went wrong, including which tool to sign in with or whether the provider is rate limiting checks. The bar dims a stale balance and shows its age.

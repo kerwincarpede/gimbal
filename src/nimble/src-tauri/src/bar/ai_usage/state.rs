@@ -1,19 +1,23 @@
-//! The one AI usage state every display shares, and what changed in it.
+//! The shared AI usage state, and what changed in it.
 
 use serde::Serialize;
 
 use super::AiUsageDisplay;
-use super::file::File;
+use super::model::Readings;
 use super::view::{self, ProviderView, Summary, View};
+#[cfg(any(target_os = "macos", test))]
+use super::{
+    AiUsageSettings, ProviderId,
+    model::Provider,
+    providers::{Error, Reading},
+};
 
-/// Whether Refresh can run, is running, or failed to start. Mirrors
-/// `AiRefresh` in `src/bar/ai-usage/api.ts`.
+/// Whether Refresh can run or is currently checking. Mirrors `AiRefresh` in `src/bar/ai-usage/api.ts`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Refresh {
-    pub configured: bool,
-    pub running: bool,
-    pub error: Option<String>,
+struct Refresh {
+    configured: bool,
+    running: bool,
 }
 
 /// What a bar receives. Mirrors `AiUsage` in `src/bar/ai-usage/api.ts`.
@@ -24,7 +28,6 @@ pub(crate) struct Usage {
     summary: Summary,
     /// Only for a bar with the panel open.
     providers: Option<Vec<ProviderView>>,
-    path: Option<String>,
     refresh: Refresh,
     display: AiUsageDisplay,
 }
@@ -42,36 +45,80 @@ impl Changes {
     pub(crate) fn any(self) -> bool {
         self.summary || self.detail
     }
+
+    pub(super) fn include(&mut self, other: Self) {
+        self.summary |= other.summary;
+        self.detail |= other.detail;
+    }
 }
 
 #[derive(Default)]
 pub(super) struct State {
-    file: Option<File>,
-    path: Option<String>,
-    refresh: Refresh,
+    readings: Readings,
+    interval_minutes: u8,
+    running: bool,
     display: AiUsageDisplay,
     view: View,
     revision: u64,
 }
 
 impl State {
-    pub(super) fn new(path: Option<String>) -> Self {
-        Self {
-            path,
-            ..Self::default()
+    /// Updates the selection without dropping readings for providers that are still selected.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn configure(&mut self, settings: &AiUsageSettings, now: i64) -> Changes {
+        self.interval_minutes = settings.interval_minutes;
+        self.readings.retain(|id, _| {
+            settings
+                .providers
+                .iter()
+                .any(|provider| provider.id() == id)
+        });
+        for &provider in &settings.providers {
+            self.readings
+                .entry(provider.id().to_owned())
+                .or_insert_with(|| Provider {
+                    name: Some(provider.name().to_owned()),
+                    ..Provider::default()
+                });
         }
+        let display_changed = settings.display != self.display;
+        self.display = settings.display;
+        let mut changes = self.recompute(now);
+        if display_changed && !changes.summary {
+            changes.summary = true;
+            self.revision += 1;
+        }
+        changes
     }
 
-    /// Takes the file as just read (`None` is no reading), and reports what
-    /// the new reading changes at `now`.
-    pub(super) fn set_file(&mut self, file: Option<File>, now: i64) -> Changes {
-        self.file = file;
+    /// Keeps the last good limits on failure, but marks them stale immediately.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn checked(
+        &mut self,
+        id: ProviderId,
+        result: Result<Reading, Error>,
+        now: i64,
+    ) -> Changes {
+        let Some(provider) = self.readings.get_mut(id.id()) else {
+            return Changes::default();
+        };
+        match result {
+            Ok(reading) => {
+                provider.detail = reading.detail;
+                provider.limits = reading.limits;
+                provider.checked_at = Some(now);
+                provider.error = None;
+            }
+            Err(error) => provider.error = Some(error.message(id)),
+        }
         self.recompute(now)
     }
 
-    /// Works the view out again at `now`, as ages and pace move with time.
+    /// Ages and pace move with time, even between checks.
     pub(super) fn recompute(&mut self, now: i64) -> Changes {
-        let next = view::build(self.file.as_ref(), now);
+        // Slow schedules should not make healthy readings look stale between checks.
+        let stale_after = view::STALE_AFTER.max((i64::from(self.interval_minutes) + 1) * 60);
+        let next = view::build(&self.readings, now, stale_after);
         let changes = Changes {
             summary: next.summary != self.view.summary,
             detail: next.providers != self.view.providers,
@@ -80,27 +127,13 @@ impl State {
         self.bump(changes)
     }
 
-    pub(super) fn set_refresh(&mut self, refresh: Refresh) -> Changes {
-        let changed = self.refresh != refresh;
-        self.refresh = refresh;
+    pub(super) fn set_running(&mut self, running: bool) -> Changes {
+        let changed = running != self.running;
+        self.running = running;
         self.bump(Changes {
             summary: false,
             detail: changed,
         })
-    }
-
-    /// Changes what the bar's widget shows, which is part of the summary.
-    pub(super) fn set_display(&mut self, display: AiUsageDisplay) -> Changes {
-        let changed = self.display != display;
-        self.display = display;
-        self.bump(Changes {
-            summary: changed,
-            detail: false,
-        })
-    }
-
-    pub(super) fn refresh(&self) -> &Refresh {
-        &self.refresh
     }
 
     fn bump(&mut self, changes: Changes) -> Changes {
@@ -110,14 +143,16 @@ impl State {
         changes
     }
 
-    /// The state as a bar gets it. Only a bar with its panel open gets the providers.
+    /// Only a bar with its panel open gets the detailed provider readings.
     pub(super) fn usage(&self, detail: bool) -> Usage {
         Usage {
             revision: self.revision,
             summary: self.view.summary.clone(),
             providers: detail.then(|| self.view.providers.clone()),
-            path: self.path.clone(),
-            refresh: self.refresh.clone(),
+            refresh: Refresh {
+                configured: !self.readings.is_empty(),
+                running: self.running,
+            },
             display: self.display,
         }
     }
@@ -125,55 +160,79 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::super::file::{Limit, Provider};
+    use super::super::model::Limit;
     use super::*;
+    use ProviderId::Claude;
 
-    fn file(remaining: f64, checked_at: i64) -> File {
-        let mut file = File::new();
-        file.insert(
-            "p".into(),
-            Provider {
-                checked_at: Some(checked_at),
-                limits: vec![Limit {
-                    name: "Daily".into(),
-                    group: None,
-                    remaining,
-                    resets_at: None,
-                    window_seconds: None,
-                }],
-                ..Provider::default()
+    fn reading(remaining: f64) -> Reading {
+        Reading {
+            detail: None,
+            limits: vec![Limit {
+                name: "Daily".into(),
+                group: None,
+                remaining,
+                resets_at: None,
+                window_seconds: None,
+            }],
+        }
+    }
+
+    fn configured(interval_minutes: u8) -> State {
+        let mut state = State::default();
+        state.configure(
+            &AiUsageSettings {
+                providers: vec![Claude],
+                interval_minutes,
+                ..Default::default()
             },
+            1000,
         );
-        file
+        state
     }
 
     #[test]
-    fn an_unchanged_reading_announces_nothing() {
-        let mut state = State::new(None);
-        let first = state.set_file(Some(file(50.0, 1000)), 1000);
+    fn an_unchanged_reading_announces_nothing_and_new_balance_reaches_both_views() {
+        let mut state = configured(5);
+        let first = state.checked(Claude, Ok(reading(50.0)), 1000);
         assert!(first.summary && first.detail);
         let revision = state.usage(false).revision;
         assert_eq!(
-            state.set_file(Some(file(50.0, 1000)), 1000),
+            state.checked(Claude, Ok(reading(50.0)), 1000),
             Changes::default()
         );
         assert_eq!(state.recompute(1030), Changes::default());
         assert_eq!(state.usage(false).revision, revision);
-    }
-
-    #[test]
-    fn a_new_balance_changes_the_ring_and_the_panel() {
-        let mut state = State::new(None);
-        state.set_file(Some(file(50.0, 1000)), 1000);
-        let changes = state.set_file(Some(file(49.0, 1000)), 1000);
+        let changes = state.checked(Claude, Ok(reading(49.0)), 1030);
         assert!(changes.summary && changes.detail);
     }
 
     #[test]
-    fn ageing_changes_the_panel_each_minute_and_the_ring_only_once_stale() {
-        let mut state = State::new(None);
-        state.set_file(Some(file(50.0, 1000)), 1000);
-        // A fresh reading shows no age on the ring, but the panel counts minutes.
+    fn a_failed_check_keeps_the_reading_and_can_recover() {
+        let mut state = configured(5);
+        state.checked(Claude, Ok(reading(50.0)), 1000);
+        let changes = state.checked(Claude, Err(Error::SignIn), 1010);
+        assert!(changes.summary && changes.detail);
+        let last = state.usage(true);
+        assert!(last.summary.stale);
+        assert_eq!(last.summary.percent, Some(50));
+        assert_eq!(
+            last.providers.unwrap()[0].message.as_deref(),
+            Some("Sign in with Claude Code to check limits.")
+        );
+        state.checked(Claude, Err(Error::RateLimited), 1020);
+        assert_eq!(
+            state.usage(true).providers.unwrap()[0].message.as_deref(),
+            Some("Claude is rate limiting usage checks.")
+        );
+        state.checked(Claude, Ok(reading(60.0)), 1030);
+        assert!(!state.usage(false).summary.stale);
+        assert_eq!(state.usage(true).providers.unwrap()[0].message, None);
+    }
+
+    #[test]
+    fn ageing_changes_the_panel_each_minute_and_the_ring_only_when_stale() {
+        let mut state = configured(30);
+        state.checked(Claude, Ok(reading(50.0)), 1000);
         assert_eq!(
             state.recompute(1060),
             Changes {
@@ -181,56 +240,49 @@ mod tests {
                 detail: true
             }
         );
-        let stale = state.recompute(1000 + 901);
+        assert!(!state.recompute(1000 + 1800).summary);
+        let stale = state.recompute(1000 + 1861);
         assert!(stale.summary && stale.detail);
-        // The ring shows the age in minutes, so it changes again a minute later.
-        let later = state.recompute(1000 + 901 + 60);
-        assert!(later.summary);
-        assert_eq!(state.usage(false).summary.age_minutes, Some(16));
+        assert!(state.recompute(1000 + 1921).summary);
+        assert_eq!(state.usage(false).summary.age_minutes, Some(32));
     }
 
     #[test]
-    fn only_a_bar_with_the_panel_open_gets_providers() {
-        let mut state = State::new(Some("/p".into()));
-        state.set_file(Some(file(50.0, 1000)), 1000);
+    fn only_a_bar_with_the_panel_open_gets_providers_and_removal_drops_cached_limits() {
+        let mut state = configured(5);
+        state.checked(Claude, Ok(reading(50.0)), 1000);
         assert!(state.usage(false).providers.is_none());
         assert_eq!(state.usage(true).providers.unwrap().len(), 1);
+        let changes = state.configure(&AiUsageSettings::default(), 1001);
+        assert!(changes.summary && changes.detail);
+        assert!(!state.usage(true).refresh.configured);
+        assert!(state.usage(true).providers.unwrap().is_empty());
     }
 
     #[test]
-    fn a_refresh_change_reaches_only_the_panel() {
-        let mut state = State::new(None);
-        let started = state.set_refresh(Refresh {
-            configured: true,
-            running: true,
-            error: None,
-        });
+    fn a_refresh_status_reaches_only_the_panel_and_display_changes_the_ring() {
+        let mut state = State::default();
         assert_eq!(
-            started,
+            state.set_running(true),
             Changes {
                 summary: false,
                 detail: true
             }
         );
-        assert!(state.refresh().running);
-        let same = state.set_refresh(state.refresh().clone());
-        assert!(!same.any());
-    }
-
-    #[test]
-    fn a_display_change_reaches_every_ring() {
-        let mut state = State::new(None);
-        assert_eq!(state.usage(false).display, AiUsageDisplay::Lowest);
-        let revision = state.usage(false).revision;
+        assert!(state.usage(true).refresh.running);
+        assert!(!state.set_running(true).any());
+        let settings = AiUsageSettings {
+            display: AiUsageDisplay::ByProvider,
+            ..Default::default()
+        };
         assert_eq!(
-            state.set_display(AiUsageDisplay::ByProvider),
+            state.configure(&settings, 1000),
             Changes {
                 summary: true,
                 detail: false
             }
         );
         assert_eq!(state.usage(false).display, AiUsageDisplay::ByProvider);
-        assert!(state.usage(false).revision > revision);
-        assert!(!state.set_display(AiUsageDisplay::ByProvider).any());
+        assert!(!state.configure(&settings, 1000).any());
     }
 }

@@ -144,6 +144,12 @@ impl Registry {
             .is_some_and(|panel| panel.id.is_system())
     }
 
+    fn has_visible_ai_widget(&self) -> bool {
+        self.panels
+            .values()
+            .any(|panel| panel.shown && ai_usage::shows_widget(&panel.display))
+    }
+
     /// The visible bars that show the AI usage ring or have its panel open,
     /// and whether they need the providers.
     fn ai_usage_targets(&self, changes: ai_usage::Changes) -> Vec<(String, bool)> {
@@ -1308,6 +1314,9 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
         if id == PanelId::Overview && !registry.workspaces.managing {
             return Err("Window management is off.".into());
         }
+        if id == PanelId::AiUsage && !ai_usage::shows_widget(&panel.display) {
+            return Err("Turn on the AI usage widget on the Bar page first.".into());
+        }
         let rows = registry
             .workspaces
             .rows
@@ -1624,7 +1633,14 @@ fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Rese
 
 fn update_reservations(app: &AppHandle) {
     let state = app.state::<State>();
-    let (reservations, visible) = reservations(&state.registry.lock().unwrap().panels);
+    let ((reservations, visible), ai_widget_visible) = {
+        let registry = state.registry.lock().unwrap();
+        (
+            reservations(&registry.panels),
+            registry.has_visible_ai_widget(),
+        )
+    };
+    ai_usage::set_visible(app, ai_widget_visible);
     {
         let mut current = RESERVATIONS.write().unwrap();
         if *current != reservations {
@@ -1636,7 +1652,6 @@ fn update_reservations(app: &AppHandle) {
     }
     if VISIBLE.swap(visible, Ordering::Relaxed) != visible {
         system::set_visible(app, visible);
-        ai_usage::set_visible(app, visible);
         device::set_visible(app, visible);
         crate::manager::bar_changed();
     }
@@ -2061,6 +2076,7 @@ mod tests {
             ..Registry::default()
         };
         registry.details.open(&open, detail);
+        assert!(registry.has_visible_ai_widget());
 
         let summary = ai_usage::Changes {
             summary: true,
@@ -2070,7 +2086,7 @@ mod tests {
         // the summary, but one with its panel open does.
         assert_eq!(
             registry.ai_usage_targets(summary),
-            [(open.clone(), true), (ring, false)]
+            [(open.clone(), true), (ring.clone(), false)]
         );
         let detail_only = ai_usage::Changes {
             summary: false,
@@ -2082,6 +2098,8 @@ mod tests {
                 .ai_usage_targets(ai_usage::Changes::default())
                 .is_empty()
         );
+        registry.panels.get_mut(&ring).unwrap().shown = false;
+        assert!(!registry.has_visible_ai_widget());
     }
 
     #[test]

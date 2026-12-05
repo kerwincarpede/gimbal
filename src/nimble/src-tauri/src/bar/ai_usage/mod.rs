@@ -1,10 +1,11 @@
-//! AI usage in the Workspace bar: one reading of `ai-usage.json` shared by
-//! every display. Nimble only reads the file your own script writes, and
-//! Refresh runs the command you configured; Nimble makes no network request
-//! of its own.
+//! AI usage in the Workspace bar: one set of opt-in provider checks shared by every display.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-mod file;
+mod model;
+#[cfg(any(target_os = "macos", test))]
+mod providers;
+#[cfg(any(target_os = "macos", test))]
+mod schedule;
 mod state;
 mod view;
 #[cfg(target_os = "macos")]
@@ -23,14 +24,74 @@ pub(super) use worker::{
 };
 
 /// Persisted under `aiUsage` in `settings.toml`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AiUsageSettings {
-    /// The shell command the AI usage panel's Refresh runs. Your own script
-    /// writes `ai-usage.json`; Nimble never fetches quotas itself.
-    pub refresh_command: Option<String>,
+    /// Only these explicitly selected providers are checked.
+    pub providers: Vec<ProviderId>,
+    /// Minutes between checks: 1, 2, 5, 10, 15 or 30 (default 5).
+    #[serde(deserialize_with = "check_interval")]
+    #[schemars(extend("enum" = [1, 2, 5, 10, 15, 30]))]
+    pub interval_minutes: u8,
     /// What the bar's AI usage widget shows. Lowest balance when unset.
-    pub display: Option<AiUsageDisplay>,
+    pub display: AiUsageDisplay,
+}
+
+impl Default for AiUsageSettings {
+    fn default() -> Self {
+        Self {
+            providers: Vec::new(),
+            interval_minutes: 5,
+            display: AiUsageDisplay::Lowest,
+        }
+    }
+}
+
+fn check_interval<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u8, D::Error> {
+    let minutes = u8::deserialize(input)?;
+    if [1, 2, 5, 10, 15, 30].contains(&minutes) {
+        Ok(minutes)
+    } else {
+        Err(serde::de::Error::custom(
+            "AI usage interval must be 1, 2, 5, 10, 15 or 30 minutes",
+        ))
+    }
+}
+
+/// A built-in account integration. Mirrors `AiProviderId` in `src/bar/ai-usage/api.ts`.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderId {
+    /// Claude Code.
+    Claude,
+    /// Codex app-server.
+    Codex,
+    /// GitHub Copilot.
+    Copilot,
+    /// Antigravity CLI.
+    Antigravity,
+}
+
+impl ProviderId {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Copilot => "copilot",
+            Self::Antigravity => "antigravity",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Copilot => "GitHub Copilot",
+            Self::Antigravity => "Antigravity",
+        }
+    }
 }
 
 /// What the bar's AI usage widget shows. Mirrors `AiDisplay` in `src/bar/ai-usage/api.ts`.
@@ -67,19 +128,16 @@ pub(crate) fn ai_usage(window: tauri::WebviewWindow) -> Result<Usage, String> {
     }
 }
 
-/// Runs the configured Refresh command from an open AI usage panel. Opening
-/// the panel never calls this.
+/// Checks configured providers now, from an open AI usage panel.
 #[tauri::command]
-pub(crate) async fn ai_usage_refresh(window: tauri::WebviewWindow) -> Result<(), String> {
+pub(crate) fn ai_usage_refresh(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let app = window.app_handle().clone();
         if !super::macos::has_detail(&app, window.label(), super::panels::PanelId::AiUsage) {
             return Err("Open the AI usage panel to refresh it.".into());
         }
-        tauri::async_runtime::spawn_blocking(move || worker::refresh(&app))
-            .await
-            .map_err(|error| error.to_string())?
+        worker::refresh(&app)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -95,20 +153,27 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_refresh_command_is_a_checked_setting() {
-        assert!(
-            settings::check_settings(&json!({"aiUsage": {"refreshCommand": "my-script"}})).is_ok()
-        );
-        assert!(settings::check_settings(&json!({"aiUsage": {}})).is_ok());
-        assert!(settings::check_settings(&json!({"aiUsage": {"refreshCommand": 4}})).is_err());
-        let parsed: AiUsageSettings =
-            serde_json::from_value(json!({"refreshCommand": "x"})).unwrap();
-        assert_eq!(parsed.refresh_command.as_deref(), Some("x"));
-        assert_eq!(parsed.display, None);
-        let parsed: AiUsageSettings =
-            serde_json::from_value(json!({"display": "byProvider"})).unwrap();
-        assert_eq!(parsed.display, Some(AiUsageDisplay::ByProvider));
-        assert!(settings::check_settings(&json!({"aiUsage": {"display": "lowest"}})).is_ok());
-        assert!(settings::check_settings(&json!({"aiUsage": {"display": "each"}})).is_err());
+    fn checks_the_provider_settings_and_ignores_old_commands() {
+        let defaults: AiUsageSettings =
+            serde_json::from_value(json!({"refreshCommand": "old-script"})).unwrap();
+        assert!(defaults.providers.is_empty());
+        assert_eq!(defaults.interval_minutes, 5);
+        assert_eq!(defaults.display, AiUsageDisplay::Lowest);
+        let configured: AiUsageSettings = serde_json::from_value(json!({
+            "providers": ["claude", "codex", "copilot", "antigravity"],
+            "intervalMinutes": 2, "display": "byProvider"
+        }))
+        .unwrap();
+        assert_eq!(configured.providers.len(), 4);
+        assert_eq!(configured.interval_minutes, 2);
+        assert_eq!(configured.display, AiUsageDisplay::ByProvider);
+        for invalid in [
+            json!({"intervalMinutes": 0}),
+            json!({"intervalMinutes": 3}),
+            json!({"providers": ["script"]}),
+            json!({"display": "each"}),
+        ] {
+            assert!(settings::check_settings(&json!({"aiUsage": invalid})).is_err());
+        }
     }
 }

@@ -207,30 +207,6 @@ pub(super) fn run_detached(script: String) {
     });
 }
 
-/// Runs `script` off the calling thread, as Refresh does for AI usage, and
-/// reports how it ended: an error carries the message to show. Returns an
-/// error when the thread cannot start.
-#[cfg(target_os = "macos")]
-pub(crate) fn run_detached_reporting(
-    script: String,
-    done: impl FnOnce(Result<(), String>) + Send + 'static,
-) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name("run-detached".into())
-        .spawn(move || {
-            let result = run(&shell(&script, Vec::new()));
-            done(if result.ok {
-                Ok(())
-            } else {
-                Err(result
-                    .message
-                    .unwrap_or_else(|| "The command failed.".into()))
-            });
-        })
-        .map(|_| ())
-        .map_err(|error| error.to_string())
-}
-
 /// The variables a hook runs with.
 fn variables(focus: &Focus, previous: &str) -> Vec<EnvVar> {
     [
@@ -762,22 +738,6 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_detached_run_reports_how_it_ended() {
-        let wait = |script: &str| {
-            let (tx, rx) = std::sync::mpsc::channel();
-            run_detached_reporting(script.to_owned(), move |result| {
-                let _ = tx.send(result);
-            })
-            .unwrap();
-            rx.recv_timeout(Duration::from_secs(10)).unwrap()
-        };
-        assert_eq!(wait("true"), Ok(()));
-        assert_eq!(wait("echo nope >&2; exit 3"), Err("nope".to_owned()));
-        assert_eq!(wait("exit 4"), Err("The command failed.".to_owned()));
     }
 
     #[cfg(unix)]
