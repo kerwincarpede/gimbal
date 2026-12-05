@@ -663,6 +663,20 @@ fn label(id: &str) -> String {
     format!("bar-{id}")
 }
 
+/// The label of the notch tab that holds a rail's Workspaces.
+fn tab_label(id: &str) -> String {
+    format!("bar-{id}-tab")
+}
+
+/// The window label for a bar or a rail's notch tab.
+fn label_for(display: &Display) -> String {
+    if display.layout == Layout::NotchTab.name() {
+        tab_label(&display.id)
+    } else {
+        label(&display.id)
+    }
+}
+
 struct Screen {
     display: Display,
     name: String,
@@ -681,7 +695,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
     };
     let desktop_top = primary.frame().size.height;
     let preset = saved.active_preset();
-    screens
+    let mut all: Vec<Screen> = screens
         .iter()
         .enumerate()
         .filter_map(|(index, screen)| {
@@ -711,7 +725,7 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 to_frame(visible),
                 notch_height,
                 desktop_top,
-                preset.capsule_row().ceil(),
+                preset.capsule_row(notch_height > 0.0).ceil(),
             );
             let wing_limit = (layout == Layout::CentreWing)
                 .then(|| layout::centre_wing_limit(frame, to_frame(visible), notch_offset));
@@ -741,7 +755,39 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 full_screen,
             })
         })
-        .collect()
+        .collect();
+    // A rail keeps its Workspaces at the notch, in a small window of their own.
+    let tabs: Vec<Screen> = all
+        .iter()
+        .filter(|screen| Layout::parse(screen.display.layout).is_some_and(Layout::is_rail))
+        .map(|screen| {
+            let notch_height = screen.display.notch_height;
+            let Geometry { frame, reservation } = layout::geometry_with_row(
+                Layout::NotchTab,
+                to_frame(screen.full),
+                to_frame(screen.visible),
+                notch_height,
+                desktop_top,
+                preset.capsule_row(notch_height > 0.0).ceil(),
+            );
+            Screen {
+                display: Display {
+                    layout: Layout::NotchTab.name(),
+                    wing_limit: None,
+                    ..screen.display.clone()
+                },
+                name: screen.name.clone(),
+                full: screen.full,
+                frame: to_rect(frame),
+                visible: screen.visible,
+                wing_limit: None,
+                reservation,
+                full_screen: screen.full_screen,
+            }
+        })
+        .collect();
+    all.extend(tabs);
+    all
 }
 
 /// Each connected display's id, name and whether it has a camera notch.
@@ -751,6 +797,7 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
         if let Some(mtm) = MainThreadMarker::new() {
             let found = screens(mtm, &BarSettings::default())
                 .into_iter()
+                .filter(|screen| screen.display.layout != Layout::NotchTab.name())
                 .map(|screen| {
                     (
                         screen.display.id,
@@ -799,7 +846,7 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             ..
         } in screens(mtm, &saved)
         {
-            let label = label(&display.id);
+            let label = label_for(&display);
             if closed.contains(&label) {
                 continue;
             }
@@ -1632,11 +1679,22 @@ pub(super) fn close(app: &AppHandle, label: &str) {
 /// A hidden bar keeps its space so windows stay put through full screen and
 /// sleep; only a bar that is closed or disabled, and so absent, releases it.
 fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Reservation>, bool) {
-    let reserved = panels
-        .values()
-        .map(|panel| (panel.display.id.clone(), panel.reservation))
-        .collect();
+    // A rail and its notch tab share a display, so their edges combine.
+    let mut reserved: BTreeMap<String, Reservation> = BTreeMap::new();
+    for panel in panels.values() {
+        let entry = reserved.entry(panel.display.id.clone()).or_default();
+        *entry = combine(*entry, panel.reservation);
+    }
     (reserved, panels.values().any(|panel| panel.shown))
+}
+
+/// Two bars' edges on one display: the lower top edge and each side's rail.
+fn combine(first: Reservation, second: Reservation) -> Reservation {
+    Reservation {
+        top: first.top.max(second.top),
+        left: first.left.or(second.left),
+        right: first.right.or(second.right),
+    }
 }
 
 fn update_reservations(app: &AppHandle) {
@@ -2285,6 +2343,28 @@ mod tests {
                 assert_eq!(limited.origin.y, short.origin.y);
             }
         }
+    }
+
+    #[test]
+    fn a_rail_and_its_notch_tab_combine_their_edges() {
+        let rail = Reservation {
+            top: Some(38),
+            left: Some(48),
+            ..Reservation::default()
+        };
+        let tab = Reservation {
+            top: Some(44),
+            ..Reservation::default()
+        };
+        assert_eq!(
+            combine(rail, tab),
+            Reservation {
+                top: Some(44),
+                left: Some(48),
+                right: None
+            }
+        );
+        assert_eq!(combine(Reservation::default(), rail), rail);
     }
 
     #[test]

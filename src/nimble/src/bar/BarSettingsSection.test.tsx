@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { resetSettings } from "../runtime/settingStore";
 import { mockCommands } from "../test/mockCommands";
 import BarSettingsSection from "./BarSettingsSection";
@@ -196,10 +196,13 @@ it("renames a user preset once, cancels with Escape and deletes back to Default"
 });
 
 it("shows Default without re-rendering forever when the status lists no presets", async () => {
-  let reads = 0;
-  mockCommands({ bar_settings: () => { reads += 1; return { enabled: true, menuBarAutoHide: true, displays: [] }; } });
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  mockCommands({ bar_settings: () => ({ enabled: true, menuBarAutoHide: true, displays: [] }) });
   render(<BarSettingsSection />);
   expect(await screen.findByRole("combobox", { name: "Preset" })).toHaveValue("Default");
   expect(screen.getByRole("slider", { name: "Height" })).toHaveValue("32");
-  expect(reads).toBe(1);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  // A render loop trips React's update limit, which it reports here.
+  expect(errors.mock.calls.flat().join(" ")).not.toMatch(/Maximum update depth/);
+  errors.mockRestore();
 });

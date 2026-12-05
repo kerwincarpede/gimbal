@@ -192,6 +192,15 @@ export function storedPreset(values: PresetValues): StoredPreset {
   return stored as unknown as StoredPreset;
 }
 
+/** Room below the capsules for their shadow and ring. Matches SHADOW_ROOM in preset.rs. */
+export const SHADOW_ROOM = 8;
+
+/** The top row a capsule bar needs, as Rust sizes its window: capsules, shadow, and the notch tab without a camera. */
+export function capsuleRow(values: PresetValues, notched: boolean): number {
+  const capsules = values.inset + values.capH + SHADOW_ROOM;
+  return Math.ceil(notched ? capsules : Math.max(capsules, values.extH));
+}
+
 /** A free name for a copy: "Night copy", then "Night copy 2" and so on. */
 export function copyName(name: string, taken: string[]): string {
   const base = `${name} copy`;

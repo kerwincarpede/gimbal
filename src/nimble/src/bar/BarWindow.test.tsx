@@ -128,24 +128,34 @@ describe("Workspace bar", () => {
     expect(screen.queryByRole("button", { name: "Workspace 2" })).not.toBeInTheDocument();
   });
 
-  it("draws a rail with the Workspaces in one column and flags narrow displays", async () => {
+  it("draws a rail without Workspaces, which sit in its notch tab, and flags narrow displays", async () => {
     const state = displayState(4, false, "rail-left");
     mockCommands({ bar_state: () => ({ ...state, display: { ...state.display, narrow: true } }) });
-    render(<BarWindow />);
+    const { unmount } = render(<BarWindow />);
     const bar = await screen.findByRole("main");
     expect(bar).toHaveClass("bar-rail", "bar-rail-left", "bar-narrow");
-    const nav = screen.getByRole("navigation", { name: "Workspaces" });
-    expect(nav.children).toHaveLength(1);
-    expect(nav.children[0].children).toHaveLength(4);
+    expect(screen.queryByRole("navigation", { name: "Workspaces" })).not.toBeInTheDocument();
     expect(bar.querySelector("hr")).not.toBeNull();
+    unmount();
+
+    const tab = displayState(4, false, "notch-tab");
+    mockCommands({ bar_state: () => tab });
+    const { unmount: closeTab } = render(<BarWindow />);
+    const tabBar = await screen.findByRole("main");
+    expect(tabBar).toHaveClass("bar-notch-tab", "bar-capsules");
+    const nav = screen.getByRole("navigation", { name: "Workspaces" });
+    expect(nav.children[0].children).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
+    closeTab();
   });
 
-  it("leaves a rail on a notched display unsplit and hides a turned-off widget", async () => {
-    mockCommands({ bar_state: () => displayState(6, true, "rail-right") });
+  it("splits a notched rail's notch tab around the camera and hides a turned-off widget", async () => {
+    mockCommands({ bar_state: () => displayState(6, true, "notch-tab") });
     const { unmount } = render(<BarWindow />);
     const nav = await screen.findByRole("navigation", { name: "Workspaces" });
-    expect(nav.children).toHaveLength(1);
-    expect(nav.children[0].children).toHaveLength(6);
+    expect(nav).toHaveClass("bar-split");
+    expect(nav.children[0].children).toHaveLength(3);
+    expect(nav.children[1].children).toHaveLength(3);
     unmount();
 
     mockCommands({ bar_state: () => displayState(3, true, "full", [{ id: "workspaces", enabled: false }]) });
@@ -881,7 +891,7 @@ describe("Workspaces overview", () => {
   });
 
   it("moves along and between rows, reveals the card, and switches with Enter", async () => {
-    const { calls } = mockOverview("rail-right");
+    const { calls } = mockOverview("notch-tab");
     fireEvent.click(await screen.findByRole("button", { name: "3 more Workspaces" }));
     const overview = await screen.findByRole("dialog");
     const currentCard = within(overview).getByRole("button", { name: longName });
@@ -929,7 +939,7 @@ describe("Workspaces overview", () => {
   });
 
   it("waits for pushed detail and ignores older snapshots", async () => {
-    const { push } = mockOverview("rail-left");
+    const { push } = mockOverview("notch-tab");
     await screen.findByRole("main");
     await act(() => push({ ...openPanel, overview: null }));
     expect(screen.getByRole("status")).toHaveTextContent("Loading Workspaces");

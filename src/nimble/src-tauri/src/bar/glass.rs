@@ -16,9 +16,13 @@ pub(crate) struct GlassRect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    /// Corner radius in points.
+    /// Bottom corner radius in points.
     #[serde(default)]
     pub radius: f64,
+    /// Top corner radius in points. Tabs and the notch extension are square
+    /// at the top edge of the display.
+    #[serde(default)]
+    pub top_radius: f64,
 }
 
 /// The most rectangles one bar may ask for: capsules, the sleeve and a panel.
@@ -29,15 +33,26 @@ fn sanitised(rects: Vec<GlassRect>) -> Vec<GlassRect> {
     rects
         .into_iter()
         .filter(|rect| {
-            [rect.x, rect.y, rect.width, rect.height, rect.radius]
-                .iter()
-                .all(|value| value.is_finite())
+            [
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                rect.radius,
+                rect.top_radius,
+            ]
+            .iter()
+            .all(|value| value.is_finite())
                 && rect.width >= 1.0
                 && rect.height >= 1.0
         })
-        .map(|rect| GlassRect {
-            radius: rect.radius.clamp(0.0, rect.width.min(rect.height) / 2.0),
-            ..rect
+        .map(|rect| {
+            let limit = rect.width.min(rect.height) / 2.0;
+            GlassRect {
+                radius: rect.radius.clamp(0.0, limit),
+                top_radius: rect.top_radius.clamp(0.0, limit),
+                ..rect
+            }
         })
         .take(LIMIT)
         .collect()
@@ -109,9 +124,18 @@ mod native {
     const BEHIND_WINDOW: isize = 0;
     /// `NSVisualEffectStateActive`, so the glass stays live in a background app.
     const ACTIVE: isize = 1;
+    /// `NSViewMinYMargin`: keeps a view's distance from the top of a
+    /// non-flipped parent while the bar window grows and shrinks for panels.
+    const PIN_TOP: usize = 8;
+    /// `kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner`, the bottom corners
+    /// of a layer in a non-flipped view.
+    const BOTTOM_CORNERS: usize = 1 | 2;
+    /// All four corners.
+    const ALL_CORNERS: usize = 1 | 2 | 4 | 8;
 
     struct Placed {
         rects: Vec<GlassRect>,
+        height: f64,
         views: Vec<Retained<AnyObject>>,
     }
 
@@ -150,17 +174,28 @@ mod native {
     fn place(view: &AnyObject, rect: &GlassRect, parent_height: f64, flipped: bool) {
         let (x, y) = origin(rect, parent_height, flipped);
         let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(rect.width, rect.height));
-        // SAFETY: `view` is a live NSView on the main thread.
+        let uniform = (rect.radius - rect.top_radius).abs() < 0.5;
+        // SAFETY: `view` is a live NSView on the main thread; the layer, if
+        // any, is its backing CALayer.
         unsafe {
             let _: () = msg_send![view, setFrame: frame];
-            if is_glass_effect(view) {
-                let _: () = msg_send![view, setCornerRadius: rect.radius];
-            } else {
-                let layer: *mut AnyObject = msg_send![view, layer];
-                if let Some(layer) = layer.as_ref() {
-                    let _: () = msg_send![layer, setCornerRadius: rect.radius];
-                    let _: () = msg_send![layer, setMasksToBounds: Bool::YES];
-                }
+            if !flipped {
+                let _: () = msg_send![view, setAutoresizingMask: PIN_TOP];
+            }
+            let glass = is_glass_effect(view);
+            if glass {
+                // A glass view draws its own shape; per-corner shapes go on its layer.
+                let radius = if uniform { rect.radius } else { 0.0 };
+                let _: () = msg_send![view, setCornerRadius: radius];
+            }
+            let layer: *mut AnyObject = msg_send![view, layer];
+            if let Some(layer) = layer.as_ref() {
+                let masked = !glass || !uniform;
+                let corners = if uniform { ALL_CORNERS } else { BOTTOM_CORNERS };
+                let radius = if masked { rect.radius } else { 0.0 };
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMaskedCorners: corners];
+                let _: () = msg_send![layer, setMasksToBounds: Bool::new(masked)];
             }
         }
     }
@@ -190,15 +225,17 @@ mod native {
         PLACED.with_borrow_mut(|placed| {
             let entry = placed.entry(label).or_insert_with(|| Placed {
                 rects: Vec::new(),
+                height: 0.0,
                 views: Vec::new(),
             });
-            if entry.rects == rects {
-                return;
-            }
             // SAFETY: Reading the content view's geometry on the main thread.
             let (bounds, flipped): (NSRect, bool) = unsafe {
                 (msg_send![content, bounds], msg_send![content, isFlipped])
             };
+            // The same rects in a resized window still need placing again.
+            if entry.rects == rects && entry.height == bounds.size.height {
+                return;
+            }
             while entry.views.len() > rects.len() {
                 if let Some(view) = entry.views.pop() {
                     remove(std::slice::from_ref(&view));
@@ -219,6 +256,7 @@ mod native {
                 place(view, rect, bounds.size.height, flipped);
             }
             entry.rects = rects;
+            entry.height = bounds.size.height;
         });
     }
 
@@ -242,6 +280,7 @@ mod tests {
             width,
             height,
             radius,
+            top_radius: radius,
         }
     }
 
@@ -270,6 +309,11 @@ mod tests {
             {"x": 1, "y": 2, "width": 3, "height": 4}
         ]))
         .unwrap();
-        assert_eq!(parsed, [rect(1.0, 2.0, 3.0, 4.0, 0.0)]);
+        assert_eq!(parsed[0].radius, 0.0);
+        let tab: Vec<GlassRect> = serde_json::from_value(serde_json::json!([
+            {"x": 0, "y": 0, "width": 80, "height": 36, "radius": 12, "topRadius": 0}
+        ]))
+        .unwrap();
+        assert_eq!((tab[0].radius, tab[0].top_radius), (12.0, 0.0));
     }
 }

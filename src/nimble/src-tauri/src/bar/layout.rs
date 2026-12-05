@@ -5,9 +5,17 @@ use crate::tiling::Rect;
 /// The height of a bar along the top, or more where a camera needs it.
 pub(super) const BAR_HEIGHT: f64 = 32.0;
 
-/// The row the Default preset's capsules need: 32 points tall, 4 from the top.
-/// Other presets pass their own row to `geometry_with_row`.
-pub(super) const CAPSULE_ROW: f64 = 36.0;
+/// The row the Default preset's capsules need: 32 points tall, 4 from the
+/// top, and room for their shadow. Other presets pass their own row to
+/// `geometry_with_row`.
+#[cfg(test)]
+pub(super) const CAPSULE_ROW: f64 = 44.0;
+
+/// Room on each side of the camera, or of the middle, for a rail's Workspaces.
+pub(super) const NOTCH_TAB_SIDE: f64 = 150.0;
+
+/// Room in the notch tab for the widest camera.
+pub(super) const NOTCH_TAB_CAMERA: f64 = 240.0;
 
 /// The rail's width in points.
 pub(super) const RAIL_WIDTH: f64 = 48.0;
@@ -27,6 +35,9 @@ pub(super) enum Layout {
     Full,
     RailLeft,
     RailRight,
+    /// The small window that holds a rail's Workspaces at the notch. It is
+    /// never stored; a rail display gets one beside its rail.
+    NotchTab,
 }
 
 impl Layout {
@@ -51,6 +62,7 @@ impl Layout {
             Self::Full => "full",
             Self::RailLeft => "rail-left",
             Self::RailRight => "rail-right",
+            Self::NotchTab => "notch-tab",
         }
     }
 
@@ -147,6 +159,24 @@ pub(super) fn geometry_with_row(
                 top: (notch_height > 0.0).then(|| below(CAMERA_ROW.max(notch_height))),
                 left: (layout == Layout::RailLeft).then(|| (x + RAIL_WIDTH).ceil() as i32),
                 right: (layout == Layout::RailRight).then(|| x.floor() as i32),
+            },
+        };
+    }
+    if layout == Layout::NotchTab {
+        // Centred at the top; a notched display's rail already keeps the
+        // camera row clear, so only a display without one reserves the tab's row.
+        let height = capsule_row.max(1.0).max(notch_height);
+        let width = (2.0 * NOTCH_TAB_SIDE + NOTCH_TAB_CAMERA).min(full.width);
+        return Geometry {
+            frame: Frame {
+                x: full.x + (full.width - width) / 2.0,
+                y: top - height,
+                width,
+                height,
+            },
+            reservation: Reservation {
+                top: (notch_height <= 0.0).then(|| below(height)),
+                ..Reservation::default()
             },
         };
     }
@@ -255,6 +285,16 @@ mod tests {
             assert_eq!(Layout::parse(layout.name()), Some(layout));
         }
         assert!(Layout::RailRight.is_rail() && !Layout::Full.is_rail());
+    }
+
+    #[test]
+    fn a_rail_keeps_its_workspaces_in_a_notch_tab_at_the_top() {
+        let notched = geometry_with_row(Layout::NotchTab, MACBOOK, MACBOOK, 38.0, 982.0, 44.0);
+        assert_eq!(notched.frame, frame(756.0 - 270.0, 938.0, 540.0, 44.0));
+        assert_eq!(notched.reservation, Reservation::default());
+        let external = geometry_with_row(Layout::NotchTab, MACBOOK, MACBOOK, 0.0, 982.0, 40.0);
+        assert_eq!(external.reservation.top, Some(40));
+        assert_eq!(Layout::parse("notch-tab"), None);
     }
 
     #[test]
@@ -422,8 +462,8 @@ mod tests {
     #[test]
     fn top_bars_cover_the_width_and_grow_to_the_camera() {
         let capsules = geometry(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0);
-        assert_eq!(capsules.frame, frame(0.0, 944.0, 1512.0, 38.0));
-        assert_eq!(capsules.reservation.top, Some(38));
+        assert_eq!(capsules.frame, frame(0.0, 938.0, 1512.0, 44.0));
+        assert_eq!(capsules.reservation.top, Some(44));
         let external = geometry(Layout::Capsules, MACBOOK, MACBOOK, 0.0, 982.0);
         assert_eq!(external.frame.height, CAPSULE_ROW);
         // A preset with 36-point capsules 12 points from the top gets a 48-point row.

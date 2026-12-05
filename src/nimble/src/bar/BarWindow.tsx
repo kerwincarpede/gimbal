@@ -20,7 +20,7 @@ import { WorkspaceButton } from "./WorkspaceButtons";
 import { limitSlots, splitSlots, workspaceSlots } from "./workspaces";
 import { widgetGroups } from "./widgets";
 import { capsuleGroups } from "./capsules";
-import { presetValues } from "./preset";
+import { capsuleRow, presetValues } from "./preset";
 import { presetStyle } from "./presetStyle";
 import { useGlass } from "./glass";
 import { closeIntoCapsule, useMarkerGlide } from "./barMotion";
@@ -62,7 +62,7 @@ function Bar() {
   const panel = state?.panel;
   // The active preset's look and motion, read before the first state arrives too.
   const active = presetValues(state?.display.preset);
-  const capsuleMotion = state?.display.layout === "capsules";
+  const capsuleMotion = state?.display.layout === "capsules" || state?.display.layout === "notch-tab";
   // A bar window never takes focus, so WebKit can miss the pointer leaving
   // it. Hover shows only while the pointer has moved here since the panel
   // last changed, so another display's click cannot leave a slot lit.
@@ -82,9 +82,10 @@ function Bar() {
     run(action().finally(() => { changingPanel.current = false; }));
   };
   // Capsule panels shrink back into their capsule before the window closes them.
-  const closeFromBar = () => capsuleMotion
-    ? closeIntoCapsule(bar.current, active.speed).then(barPanelClose)
-    : barPanelClose();
+  const closeFromBar = () => {
+    const shrinking = capsuleMotion ? closeIntoCapsule(bar.current, active.speed) : null;
+    return shrinking ? shrinking.then(barPanelClose) : barPanelClose();
+  };
   const closePanel = () => changePanel(closeFromBar);
   // Escape gives focus back to the reading that opened the panel.
   const closePanelToTrigger = () => {
@@ -206,7 +207,7 @@ function Bar() {
   // `bar` is set once the first state renders, so these hooks wait for the layout.
   useGlass(bar, active.theme, active.sleeve, state ? `${state.display.layout}:${state.display.id}` : null);
   const currentName = state?.workspaces.rows.find((row) => row.showing && row.displayId === state.display.id)?.name ?? null;
-  useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.bounce);
+  useMarkerGlide(bar, currentName, capsuleMotion, active.speed, active.bounce, active.sweep);
 
   if (!state) return null;
   const { display, workspaces } = state;
@@ -216,7 +217,9 @@ function Bar() {
   const { wsPlace } = preset;
   // Rails draw tabs as grouped columns, as the studio does.
   const group = rail && preset.group === "tabs" ? "grouped" : preset.group;
-  const capsuleLayout = display.layout === "capsules";
+  // A rail's Workspaces live in their own notch-tab window, drawn like capsules.
+  const notchTab = display.layout === "notch-tab";
+  const capsuleLayout = display.layout === "capsules" || notchTab;
   // Rails keep the Workspaces at the notch; capsules can move them into the first left capsule.
   const workspacesLeft = display.layout === "capsules" && (wsPlace === "left" || (wsPlace === "auto" && !notched));
   // External gap splits the notch tab around a gap as if it had a camera.
@@ -247,7 +250,7 @@ function Bar() {
   const look = presetStyle(display.preset);
   const geometry = {
     // Matches the window: the capsule row from the preset, or the camera if taller.
-    "--bar-height": `${Math.max(capsuleLayout ? Math.ceil(preset.inset + preset.capH) : 32, display.notchHeight)}px`,
+    "--bar-height": `${Math.max(capsuleLayout ? capsuleRow(preset, display.notchHeight > 0) : 32, display.notchHeight)}px`,
     "--notch-height": `${display.notchHeight}px`,
     // The notch extension matches the camera; a notch tab uses the preset's height.
     "--sleeve-height": `${notched ? display.notchHeight : preset.extH}px`,
@@ -286,6 +289,7 @@ function Bar() {
           {workspaces.managing ? left : <span className="bar-status">{rail ? "Off" : "Window management is off"}</span>}
         </div>
         {split && <div className="bar-workspace-row">{workspaces.managing && right}</div>}
+        {capsuleLayout && !workspacesLeft && preset.sweep && <span className="bar-sweep" aria-hidden="true"><i /></span>}
       </nav>
     );
   };
@@ -311,7 +315,7 @@ function Bar() {
   const problem = failure && (
     <span className="bar-error" role="alert" title={failure}><Icon name="warn" /> {rail ? "" : failure}</span>
   );
-  const className = `workspace-bar bar-${display.layout}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
+  const className = `workspace-bar bar-${display.layout}${notchTab ? " bar-capsules" : ""}${rail ? " bar-rail" : ""}${display.narrow ? " bar-narrow" : ""}`;
 
   const detail = panel && (panel.id !== "overview" || workspaces.managing) && (
     <PanelHost
@@ -352,11 +356,22 @@ function Bar() {
           {capsules(groups.left, "left")}
         </div>
         <hr className="bar-divider" />
-        <div className="bar-rail-middle">{groups.centre.map(widget)}</div>
+        {/* The Workspaces sit at the notch, in the rail's notch-tab window. */}
+        <div className="bar-rail-middle">{groups.centre.filter((id) => id !== "workspaces").map(widget)}</div>
         <div className="bar-rail-bottom" data-panel-owner>
           {problem}
           {capsules(rightIds, "right")}
         </div>
+        {detail}
+      </main>
+    );
+  }
+  if (notchTab) {
+    return (
+      <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
+        data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
+        {widget("workspaces")}
+        {problem}
         {detail}
       </main>
     );

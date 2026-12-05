@@ -79,10 +79,27 @@ pub struct Preset {
     pub ws_place: String,
 }
 
+/// Room below the capsules for their shadow and ring, in points. Matches
+/// `SHADOW_ROOM` in `src/bar/preset.ts`.
+pub const SHADOW_ROOM: f64 = 8.0;
+
+/// Points from whole hundredths, clamped to the editor's range for that value
+/// in `src/bar/preset.ts`, so the window and the drawing agree.
+fn points(hundredths: i32, min: f64, max: f64) -> f64 {
+    (f64::from(hundredths) / 100.0).clamp(min, max)
+}
+
 impl Preset {
-    /// The points a top bar needs for these capsules: their height and gap from the top.
-    pub fn capsule_row(&self) -> f64 {
-        (f64::from(self.inset.max(0)) + f64::from(self.cap_h.max(0))) / 100.0
+    /// The points a top bar needs for these capsules: their gap from the top,
+    /// their height and room for their shadow. Without a camera the notch tab
+    /// can be taller than that.
+    pub fn capsule_row(&self, notched: bool) -> f64 {
+        let capsules = points(self.inset, 0.0, 12.0) + points(self.cap_h, 20.0, 36.0) + SHADOW_ROOM;
+        if notched {
+            capsules
+        } else {
+            capsules.max(points(self.ext_h, 24.0, 40.0))
+        }
     }
 }
 
@@ -299,13 +316,29 @@ mod tests {
 
     #[test]
     fn the_capsule_row_fits_the_preset() {
-        assert_eq!(Preset::default().capsule_row(), 36.0);
+        assert_eq!(Preset::default().capsule_row(true), 44.0);
         let tall = Preset {
             cap_h: 3600,
             inset: 1200,
             ..Preset::default()
         };
-        assert_eq!(tall.capsule_row(), 48.0);
+        assert_eq!(tall.capsule_row(true), 56.0);
+        // Without a camera, a tall notch tab sets the row.
+        let tab = Preset {
+            ext_h: 4000,
+            cap_h: 2000,
+            inset: 0,
+            ..Preset::default()
+        };
+        assert_eq!(tab.capsule_row(false), 40.0);
+        assert_eq!(tab.capsule_row(true), 28.0);
+        // Values outside the editor's ranges are clamped as the bar draws them.
+        let typed = Preset {
+            cap_h: 28,
+            inset: 5000,
+            ..Preset::default()
+        };
+        assert_eq!(typed.capsule_row(true), 12.0 + 20.0 + 8.0);
     }
 
     #[test]

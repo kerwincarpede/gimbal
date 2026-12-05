@@ -18,6 +18,13 @@ it("round-trips stored hundredths and fills gaps from Default", () => {
   expect(presetValues(null)).toEqual(DEFAULT_PRESET);
 });
 
+it("sizes the capsule row as Rust does, with shadow room and the notch tab", async () => {
+  const { capsuleRow } = await import("./preset");
+  expect(capsuleRow(DEFAULT_PRESET, true)).toBe(44);
+  expect(capsuleRow({ ...DEFAULT_PRESET, extH: 40, capH: 20, inset: 0 }, false)).toBe(40);
+  expect(capsuleRow({ ...DEFAULT_PRESET, extH: 40, capH: 20, inset: 0 }, true)).toBe(28);
+});
+
 it("names copies without clashing", () => {
   expect(copyName("Default", ["Default"])).toBe("Default copy");
   expect(copyName("Default", ["Default copy", "Default copy 2"])).toBe("Default copy 3");

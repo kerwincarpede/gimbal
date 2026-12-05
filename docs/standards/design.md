@@ -77,7 +77,7 @@ The bar's motion comes from the active bar preset, not the app tokens, so users 
 
 - **Opening.** When the bar appears, capsules drop in one after another and the notch extension unrolls from the top edge. The preset's **Opening** switch turns this off.
 - **Hover and press.** A capsule settles half a point under the pointer; a pressed reading or Workspace shrinks slightly and springs back.
-- **Switching.** The current Workspace's marker glides to its new slot, through the notch when it crosses it, and settles with the spring.
+- **Switching.** The current Workspace's marker glides to its new slot, through the notch when it crosses it, and settles with the spring. With **Notch sweep** on, a light runs along the notch the way the marker went.
 - **Panels.** With **Panels open** set to **From capsule**, a panel grows from the capsule that holds its reading; **Drop** keeps the plain drop. A panel that replaces another moves across from it, and a closing panel shrinks back into its capsule before the window lets it go.
 - Only transform, opacity and clip-path animate. Under Reduce motion every bar animation and transition is instant.
 

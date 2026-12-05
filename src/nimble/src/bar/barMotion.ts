@@ -17,7 +17,7 @@ function canAnimate(element: Element | null | undefined): element is HTMLElement
  * Glides the current Workspace's marker from where it was to its new slot,
  * through the notch when it crosses it. Instant under Reduce motion.
  */
-export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: string | null, enabled: boolean, speed: number, bounce: number) {
+export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: string | null, enabled: boolean, speed: number, bounce: number, sweep = false) {
   const last = useRef<DOMRect | null>(null);
   useLayoutEffect(() => {
     const marker = root.current?.querySelector<HTMLElement>("nav [aria-current]");
@@ -31,7 +31,17 @@ export function useMarkerGlide(root: RefObject<HTMLElement | null>, current: str
       duration: BASE_MS.slow * speed,
       easing: spring(bounce),
     });
-  }, [root, current, enabled, speed, bounce]);
+    // Notch sweep: a light runs along the notch the way the marker went.
+    const light = sweep ? root.current?.querySelector<HTMLElement>(".bar-sweep > i") : null;
+    if (light) {
+      const [from, to] = dx > 0 ? ["250%", "-100%"] : ["-100%", "250%"];
+      light.animate([
+        { transform: `translateX(${from})`, opacity: 0 },
+        { opacity: 1, offset: 0.4 },
+        { transform: `translateX(${to})`, opacity: 0 },
+      ], { duration: BASE_MS.slow * speed * 1.4, easing: "cubic-bezier(.3, .7, .1, 1)" });
+    }
+  }, [root, current, enabled, speed, bounce, sweep]);
 }
 
 /** Where the last panel sat and when it went, so the next one can move from there. */
@@ -57,16 +67,29 @@ export function movePanelFromLast(panel: HTMLElement, speed: number, bounce: num
     duration: BASE_MS.base * speed,
     easing: spring(bounce),
   });
+  announce(panel);
   return true;
 }
 
-/** Shrinks the open panel back into its capsule, then resolves. Instant under Reduce motion. */
-export async function closeIntoCapsule(bar: HTMLElement | null, speed: number): Promise<void> {
+/** Tells the bar's glass to follow a scripted animation until it finishes. */
+function announce(element: HTMLElement) {
+  element.dispatchEvent(new Event(MOTION_EVENT, { bubbles: true }));
+}
+
+/** Fired on an element when barMotion starts animating it. */
+export const MOTION_EVENT = "bar:motion";
+
+/**
+ * Shrinks the open panel back into its capsule. Returns the animation's end,
+ * or null when there is nothing to animate, such as under Reduce motion.
+ */
+export function closeIntoCapsule(bar: HTMLElement | null, speed: number): Promise<void> | null {
   const panel = bar?.querySelector<HTMLElement>(".bar-panel");
-  if (!canAnimate(panel)) return;
+  if (!canAnimate(panel)) return null;
   const animation = panel.animate([
     { opacity: 1, transform: "none", clipPath: "inset(0 0 0 0 round var(--panel-r, 16px))" },
     { opacity: 0, transform: "scale(.92)", clipPath: "inset(0 0 70% 0 round var(--panel-r, 16px))" },
   ], { duration: BASE_MS.fast * speed, easing: "cubic-bezier(.3, .7, .1, 1)", fill: "forwards" });
-  await animation.finished.catch(() => {});
+  announce(panel);
+  return animation.finished.then(() => {}, () => {});
 }

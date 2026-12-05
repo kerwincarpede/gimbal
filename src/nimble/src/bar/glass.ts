@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, type RefObject } from "react";
+import { MOTION_EVENT } from "./barMotion";
 
 /** One glass area, in points from the webview's top-left. Mirrors `GlassRect` in src-tauri/src/bar/glass.rs. */
 export interface GlassRect {
@@ -7,7 +8,10 @@ export interface GlassRect {
   y: number;
   width: number;
   height: number;
+  /** Bottom corner radius. */
   radius: number;
+  /** Top corner radius; tabs and the notch extension are square at the top. */
+  topRadius: number;
 }
 
 /** Places native glass behind these areas of this bar, replacing the last report. */
@@ -23,66 +27,67 @@ export function glassSelector(theme: string, sleeve: string): string {
   return parts.join(", ") || ":not(*)";
 }
 
+const px = (value: string) => Number.parseFloat(value) || 0;
+
 /** The visible glass areas under `root`, rounded to whole points. */
 export function glassRects(root: HTMLElement, theme: string, sleeve: string): GlassRect[] {
   return [...root.querySelectorAll<HTMLElement>(glassSelector(theme, sleeve))]
     .map((element) => {
       const box = element.getBoundingClientRect();
-      const radius = Number.parseFloat(getComputedStyle(element).borderBottomLeftRadius) || 0;
-      return { x: Math.round(box.left), y: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height), radius };
+      const style = getComputedStyle(element);
+      return {
+        x: Math.round(box.left),
+        y: Math.round(box.top),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        radius: px(style.borderBottomLeftRadius),
+        topRadius: px(style.borderTopLeftRadius),
+      };
     })
     .filter((rect) => rect.width >= 1 && rect.height >= 1);
 }
 
+/** Whether anything under `root` is animating, CSS or scripted. */
+function animating(root: HTMLElement): boolean {
+  return typeof root.getAnimations === "function" && root.getAnimations({ subtree: true }).length > 0;
+}
+
 /**
  * Keeps the native glass behind a Glass bar in step with its capsules and
- * panel, sending at most one report a frame, and only when something moved.
+ * panel: at most one report a frame, only when something moved, and every
+ * frame while anything animates, including barMotion's scripted moves.
  */
 export function useGlass(root: RefObject<HTMLElement | null>, theme: string, sleeve: string, layoutKey: unknown) {
   useEffect(() => {
     const element = root.current;
     if (!element) return;
-    let last = "[]";
-    let frame = 0;
-    let moving = 0;
-    const send = (rects: GlassRect[]) => {
-      const key = JSON.stringify(rects);
-      if (key === last) return;
-      last = key;
-      void barGlassUpdate(rects).catch(() => {});
-    };
     // A bar that turns Black clears its views in the previous run's cleanup.
     if (theme !== "glass" && sleeve === "black") return;
+    let last = "[]";
+    let frame = 0;
     const tick = () => {
       frame = 0;
-      send(glassRects(element, theme, sleeve));
-      // Follow capsules and panels frame by frame while they animate.
-      if (moving > 0) frame = requestAnimationFrame(tick);
+      const rects = glassRects(element, theme, sleeve);
+      const key = JSON.stringify(rects);
+      if (key !== last) {
+        last = key;
+        void barGlassUpdate(rects).catch(() => {});
+      }
+      if (animating(element)) frame = requestAnimationFrame(tick);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(tick); };
-    const start = () => { moving += 1; schedule(); };
-    const end = () => { moving = Math.max(0, moving - 1); schedule(); };
-    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
-    resize?.observe(element);
     const mutation = typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
     mutation?.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
-    element.addEventListener("animationstart", start);
-    element.addEventListener("animationend", end);
-    element.addEventListener("animationcancel", end);
-    element.addEventListener("transitionrun", start);
-    element.addEventListener("transitionend", end);
-    element.addEventListener("transitioncancel", end);
+    const events = ["animationstart", "transitionrun", MOTION_EVENT] as const;
+    for (const name of events) element.addEventListener(name, schedule);
+    // The window grows and shrinks around panels.
+    window.addEventListener("resize", schedule);
     schedule();
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      resize?.disconnect();
       mutation?.disconnect();
-      element.removeEventListener("animationstart", start);
-      element.removeEventListener("animationend", end);
-      element.removeEventListener("animationcancel", end);
-      element.removeEventListener("transitionrun", start);
-      element.removeEventListener("transitionend", end);
-      element.removeEventListener("transitioncancel", end);
+      for (const name of events) element.removeEventListener(name, schedule);
+      window.removeEventListener("resize", schedule);
       if (last !== "[]") void barGlassUpdate([]).catch(() => {});
     };
   }, [root, theme, sleeve, layoutKey]);

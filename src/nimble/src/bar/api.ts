@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { StoredPreset } from "./preset";
 
 /** The layouts a display can choose. */
-export type BarLayout = "capsules" | "centre-wing" | "full" | "rail-left" | "rail-right";
+export type BarLayout = "capsules" | "centre-wing" | "full" | "rail-left" | "rail-right" | "notch-tab";
 
 /** A widget's place in a display's order and whether it shows. Mirrors `WidgetSetting` in src-tauri/src/bar/settings.rs. */
 export interface BarWidgetSetting {

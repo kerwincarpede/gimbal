@@ -69,3 +69,21 @@
     transition: none !important;
   }
 }
+
+/* Notch sweep: the light barMotion runs along the notch on a switch. */
+.bar-sweep {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.bar-sweep > i {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / .22), transparent);
+  opacity: 0;
+}

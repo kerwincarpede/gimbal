@@ -43,7 +43,7 @@ it("shrinks the panel into its capsule before closing, and closes at once under 
 
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   animate.mockClear();
-  await closeIntoCapsule(bar, 2);
+  expect(closeIntoCapsule(bar, 2)).toBeNull();
   rememberPanel(panelAt(100));
   expect(movePanelFromLast(panelAt(400), 1.5, 0)).toBe(false);
   expect(animate).not.toHaveBeenCalled();
