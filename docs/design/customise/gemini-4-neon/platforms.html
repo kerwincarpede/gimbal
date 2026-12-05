@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows and Linux differences · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html">01 First run</a><a href="workspaces.html">02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html">12 Disconnected</a><a href="states.html">13 States</a><a href="narrow.html">14 Narrow</a><a href="platforms.html" class=cur>15 Platforms</a><span class="sep"></span><a href="narrow.html">← Previous</a><a class="theme-link" href="platforms.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board solo" style="gap:20px">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">15 · Windows and Linux · X11 and Wayland</p>
+      <h1>Windows and Linux differences</h1>
+      <p class="lede">Keeping Bar and Focus inside Workspaces keeps the three-tab toolbar identical across macOS, Windows and Linux. Below are the live Windows, Linux Wayland (including Copied and clipboard failure feedback) and Linux X11 specimens alongside the full platform parity table.</p>
+    </div>
+    <div class="issues"><span class="issue">Windows</span><span class="issue">Linux Wayland</span><span class="issue">Linux X11</span></div>
+  </div>
+
+  <div class="gallery" style="--cols:2">
+    <figure id="windows">
+      <div class="win">
+        
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble (Windows)</span></div>
+    <header class="toolbar compact">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+    </header>
+        
+        <div class="mgr">
+          <div class="mgr-state"><span class="live off"></span><b>Window management is available on macOS</b><span class="why">Workspaces, keys, spacing and events set here are kept for your Mac.</span></div>
+        </div>
+        <div class="studio two-col">
+          
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small>HISENSE</small></span><kbd class="kc xs">Alt+1</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">Alt+2</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">Alt+3</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">Alt+4</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">Alt+5</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small>Built-in</small></span><kbd class="kc xs">Alt+6</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">Alt+7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with Alt + ↑ or Alt + ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr sel" href="focus.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+          <div class="lc-resizer"></div>
+          <section class="insp-col">
+            <div class="stage-head"><div><h2 style="font-size:16px">Focus highlight</h2><p class="faint small">Live on Windows (8 px window corners). Workspace bar is omitted.</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Highlight focused window"></button></div>
+            <div class="card">
+              <b>Saved for your Mac</b>
+              <p class="sub small">Workspaces, keys (<code>Alt+1</code>), spacing, actions (“Workspace actions run on macOS.”) and events (“Events run on macOS”) stay editable and sync through dotfiles. App rules match <code>.exe</code> programs and <code>AUMID</code> IDs for Benches.</p>
+            </div>
+          </section>
+        </div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Windows.</b> No Workspace bar and no live window states on Workspace rows; Focus and App rules for Benches run live.</figcaption>
+    </figure>
+
+    <figure id="wayland">
+      <div class="win">
+        
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble (Linux)</span></div>
+    <header class="toolbar compact">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+    </header>
+        
+        <div class="mgr">
+          <div class="mgr-state"><span class="live off"></span><b>Window management is available on macOS</b><span class="why">Workspaces, keys, spacing and events set here are kept for your Mac.</span></div>
+        </div>
+        <div class="studio two-col">
+          
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small>HISENSE</small></span><kbd class="kc xs">Alt+1</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">Alt+2</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">Alt+3</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">Alt+4</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">Alt+5</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small>Built-in</small></span><kbd class="kc xs">Alt+6</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">Alt+7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with Alt + ↑ or Alt + ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr sel" href="focus.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live warn" style="width:6px;height:6px;box-shadow:none"></span></b><small>Wayland · Compositor</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+          <div class="lc-resizer"></div>
+          <section class="insp-col">
+            <div class="stage-head"><div><h2 style="font-size:16px">Focus highlight (Wayland)</h2><p class="faint small">Switch disabled on Wayland; snippet updates live for Hyprland, sway or niri.</p></div><button type="button" class="sw" role="switch" aria-checked="false" disabled aria-label="Unavailable on Wayland"></button></div>
+            <div class="card">
+              <div class="card-head"><div><b>Draw it with Hyprland</b><p class="faint small">Wayland doesn’t let apps draw over other windows.</p></div><button type="button" class="btn xs"><span class="ic ic-copy sm"></span>Copy</button></div>
+              <pre class="code-box"># ~/.config/hypr/hyprland.conf
+general {
+    border_size = 2
+    col.active_border = rgba(4b62e3ff)
+    col.inactive_border = rgba(00000000)
+}
+decoration {
+    rounding = 16
+    dim_inactive = false
+}</pre>
+              <div class="row" style="gap:6px">
+                <span class="tag ok">Copied</span>
+                <span class="tag warn">Couldn’t copy. Select the text and copy it instead.</span>
+              </div>
+              <p class="faint small">Unknown compositor: “Wayland doesn’t let apps draw over other windows. Your compositor’s own focus border is the way to mark the focused window.” Unsupported backend: “The focus highlight isn’t available on this system.”</p>
+            </div>
+            <div id="x11" class="notice info"><span class="ic ic-info"></span><span><b>Linux X11 without a compositor:</b> No compositor is running, so the mark is drawn solid, without glow or fading.</span></div>
+          </section>
+        </div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Linux Wayland and X11.</b> Includes Hyprland/sway/niri snippet, Copied and copy-failure feedback, and the X11 uncomposited notice.</figcaption>
+    </figure>
+  </div>
+
+  <section id="platform-table" class="card" style="background:var(--bg)">
+    <h3>Platform parity matrix</h3>
+    <table class="tbl">
+      <thead><tr><th>Feature</th><th>macOS</th><th>Windows</th><th>Linux (X11)</th><th>Linux (Wayland)</th></tr></thead>
+      <tbody>
+        <tr><td><b>Toolbar tabs</b></td><td>Workspaces, Benches, Leader Cuts</td><td>Workspaces, Benches, Leader Cuts</td><td>Workspaces, Benches, Leader Cuts</td><td>Workspaces, Benches, Leader Cuts</td></tr>
+        <tr><td><b>Window management</b></td><td>Live (Turn on, Pause, More)</td><td>Unavailable; config saved for Mac</td><td>Unavailable; config saved for Mac</td><td>Unavailable; config saved for Mac</td></tr>
+        <tr><td><b>Workspace bar</b></td><td>Live (notch and external displays)</td><td>Omitted (macOS only)</td><td>Omitted (macOS only)</td><td>Omitted (macOS only)</td></tr>
+        <tr><td><b>Focus highlight</b></td><td>Live (10 px auto corners)</td><td>Live (8 px auto corners)</td><td>Live (6 px auto; solid if uncomposited)</td><td>Switch disabled; Hyprland, sway, niri snippet</td></tr>
+        <tr><td><b>App rules</b></td><td>Live (bundle ID, app name)</td><td>Live for Benches (.exe, AUMID)</td><td>Live for Benches (.desktop, WM_CLASS)</td><td>Live for Benches (.desktop, WM_CLASS)</td></tr>
+        <tr><td><b>Workspace actions and Events</b></td><td>Live (sh -c, 60 s limit)</td><td>Editable, kept for Mac; Run now off</td><td>Editable, kept for Mac; Run now off</td><td>Editable, kept for Mac; Run now off</td></tr>
+        <tr><td><b>Shortcut labels</b></td><td>⌥ 1, ⌥ ↑ / ⌥ ↓, ⌘ ,</td><td>Alt+1, Alt+↑ / Alt+↓, Ctrl+,</td><td>Alt+1, Alt+↑ / Alt+↓, Ctrl+,</td><td>Alt+1, Alt+↑ / Alt+↓, Ctrl+,</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

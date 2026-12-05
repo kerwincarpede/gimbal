@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Narrow window and keyboard access · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html">01 First run</a><a href="workspaces.html">02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html">12 Disconnected</a><a href="states.html">13 States</a><a href="narrow.html" class=cur>14 Narrow</a><a href="platforms.html">15 Platforms</a><span class="sep"></span><a href="states.html">← Previous</a><a href="platforms.html">Next →</a><a class="theme-link" href="narrow.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">14 · Narrow window and keyboard access (under 860 pt)</p>
+      <h1>Single-pane drill-down, focus order and non-colour cues</h1>
+      <p class="lede">Below 860 pt, the three-column studio becomes a clean list-to-detail drill-down (Esc returns to Workspaces). The Desktop Map collapses to compact display rows above the list, and every live state pairs a distinct shape and word with its colour.</p>
+    </div>
+    <div class="issues"><span class="issue">Under 860 pt</span><span class="issue">Focus order</span><span class="issue">Non-colour cues</span></div>
+  </div>
+
+  <div class="narrow-grid">
+    <!-- Narrow View A: List + Compact Display Summary (marker 1 clear of Workspaces!) -->
+    <div class="win" style="width:440px;max-width:100%">
+      
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar compact">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+    </header>
+      
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+      <div style="padding:14px;display:grid;gap:10px">
+        <div class="row" style="justify-content:space-between;position:relative;padding-left:24px">
+          <span class="fo" style="left:0;top:2px">1</span>
+          <h2 style="font-size:18px;font-weight:650">Workspaces</h2>
+          <button type="button" class="btn ink xs"><span class="ic ic-plus sm"></span>New</button>
+        </div>
+        <div class="card" style="padding:8px 10px 8px 30px;gap:5px;background:var(--sunk);position:relative">
+          <span class="fo" style="left:6px;top:8px">2</span>
+          <div class="row" style="justify-content:space-between"><span class="small"><b><span class="ic ic-display sm"></span> HISENSE</b> · 5</span><span class="state focused"><span class="mark-focused"></span>Code</span></div>
+          <div class="row" style="justify-content:space-between"><span class="small"><b><span class="ic ic-laptop sm"></span> Built-in</b> · 2</span><span class="state"><span class="mark-active"></span>Mail</span></div>
+        </div>
+        <ul class="wkl" style="position:relative;padding-left:24px">
+          <span class="fo" style="left:0;top:6px">3</span>
+          <li><button type="button" class="wkr sel"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small class="state focused"><span class="mark-focused"></span>Focused · HISENSE</small></span><kbd class="kc xs">⌥1</kbd></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">⌥2</kbd></button></li>
+          <li><button type="button" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small class="state"><span class="mark-active"></span>Active · Built-in</small></span><kbd class="kc xs">⌥6</kbd></button></li>
+        </ul>
+        <p class="lp-group">Appearance</p>
+        <ul class="wkl" style="position:relative;padding-left:24px">
+          <span class="fo" style="left:0;top:6px">4</span>
+          <li><a class="navr" href="bar.html"><span class="navic"><span class="ic ic-bar"></span></span><span><b>Workspace bar</b><small>On · Night Glass</small></span><span class="ic ic-right faint sm"></span></a></li>
+          <li><a class="navr" href="focus.html"><span class="navic"><span class="ic ic-focus"></span></span><span><b>Focus highlight</b><small>On · Frame</small></span><span class="ic ic-right faint sm"></span></a></li>
+        </ul>
+        <p class="lp-group">Behaviour</p>
+        <ul class="wkl">
+          <li><a class="navr" href="keys.html"><span class="navic"><span class="ic ic-key"></span></span><span><b>Keys</b><small>31 set</small></span><span class="ic ic-right faint sm"></span></a></li>
+          <li><a class="navr" href="layout-spacing.html"><span class="navic"><span class="ic ic-tiles"></span></span><span><b>Layout and spacing</b><small>Tiles · 8 pt</small></span><span class="ic ic-right faint sm"></span></a></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Narrow View B: Drill-down Detail -->
+    <div class="win" style="width:440px;max-width:100%">
+      
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar compact">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+    </header>
+      
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+      <div style="padding:14px;display:grid;gap:10px">
+        <div class="row" style="justify-content:space-between">
+          <button type="button" class="btn xs"><span class="ic ic-back sm"></span>Workspaces</button>
+          <span class="faint small">Esc returns to list</span>
+        </div>
+        <div class="wi-head">
+          <span class="plate c1" style="width:36px;height:36px;font-size:15px">1</span>
+          <div><b style="font-size:17px">Code</b><div class="wi-meta"><span class="state focused"><span class="mark-focused"></span>Focused</span><span>·</span><span>1 of 7</span></div></div>
+          <button type="button" class="icon-btn box" aria-label="More"><span class="ic ic-more"></span></button>
+        </div>
+        <div class="card">
+          <h3>Display</h3>
+          <label class="field"><span class="lbl">Preferred display</span><select><option selected>HISENSE · Main</option></select></label>
+          <label class="field"><span class="lbl">On this Mac</span><select><option selected>Same as preferred</option></select></label>
+          <span class="tag ok" style="width:fit-content"><span class="ic ic-check sm"></span>Showing on HISENSE</span>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Actions</h3><a href="dialogs.html#add-action" class="btn ink xs">Add action</a></div>
+          <div class="act-row"><span class="ic ic-grip sm faint"></span><span class="act-ic"><span class="ic ic-bench sm"></span></span><span><b>Switch to Bench Deep work</b><small>On enter · ✓ Ran</small></span><button type="button" class="icon-btn"><span class="ic ic-x sm"></span></button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Accessibility and cues</h2>
+    <div class="note"><b>Keyboard focus order</b><p><b>1</b> Heading and New → <b>2</b> Compact display summary → <b>3</b> Single-Tab-stop Workspace listbox (↑/↓ move, Enter opens, ⌥↑/⌥↓ reorders) → <b>4</b> Appearance and Behaviour buttons. Opening detail focuses Workspaces back button; Esc returns to the triggering row.</p><span class="st existing">existing</span></div>
+    <div class="note"><b>Shapes and words</b>
+      <p>
+        <span class="state focused"><span class="mark-focused"></span>Focused (filled circle)</span><br>
+        <span class="state"><span class="mark-active"></span>Active (hollow square)</span><br>
+        <span class="state warn"><span class="mark-fallback">↪</span>Waiting (arrow)</span><br>
+        <span class="state"><span class="live pause"></span>Paused · <span class="live off"></span>Off · ⚠ Attention</span>
+      </p>
+      <span class="st existing">existing</span>
+    </div>
+    <div class="note"><b>Reduced motion</b><p>Honours <code>prefers-reduced-motion</code> across all transitions, retiling animations and Bar motion presets.</p><span class="st existing">existing</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

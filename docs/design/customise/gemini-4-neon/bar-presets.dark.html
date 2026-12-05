@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bar preset sections: all 46 controls · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html">03 Bar</a><a href="bar-presets.dark.html" class=cur>04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html">06 Keys</a><a href="layout-spacing.dark.html">07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html">10 Dialogs</a><a href="confirmations.dark.html">11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="bar.dark.html">← Previous</a><a href="focus.dark.html">Next →</a><a class="theme-link" href="bar-presets.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board solo" style="gap:20px">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">04 · Bar preset sections · all 46 controls in source order</p>
+      <h1>Every bar preset section, open and verifiable</h1>
+      <p class="lede">Keeps the exact six section names, order, labels, ranges and units from <code>src/nimble/src/bar/preset.ts</code>: Layout (5), Notch and Workspaces (12), Glass (10), Shape (8), Type (5) and Motion (6). In the live app these open as an accordion or preset editor sheet over the bar preview.</p>
+    </div>
+    <div class="issues"><span class="issue">46 controls drawn</span><span class="issue">Source order</span><span class="issue">Read-only Default</span></div>
+  </div>
+
+  <!-- Read-only Default specimen -->
+  <section id="default-readonly" class="card" style="background:var(--bg)">
+    <div class="card-head">
+      <div><h3>Default preset (read-only state)</h3><p class="sub small">Default is read-only. Duplicate it to make your own.</p></div>
+      <div class="row" style="gap:6px">
+        <select aria-label="Read-only preset" style="width:140px"><option selected>Default</option></select>
+        <a href="dialogs.dark.html#new-bar-preset" class="btn ink xs">Duplicate</a>
+        <button type="button" class="btn xs" disabled>Rename</button>
+        <button type="button" class="btn xs" disabled>Delete</button>
+      </div>
+    </div>
+    <div class="set-row"><div><b>Theme</b><p class="faint small">Duplicate Default to change it.</p></div><div class="seg sm"><button type="button" aria-pressed="true" disabled>Glass</button><button type="button" aria-pressed="false" disabled>Black</button></div></div>
+  </section>
+
+  <!-- All 6 preset sections expanded open side-by-side -->
+  <div class="gallery" style="--cols:2">
+    <figure id="sec-layout">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>1. Layout</h3><span class="tag line">5 controls</span></div><div class="set-row"><div><b>Theme</b></div><div class="seg sm"><button type="button" aria-pressed="true">Glass</button><button type="button" aria-pressed="false">Black</button></div></div><div class="set-row"><div><b>Capsules</b></div><div class="seg sm"><button type="button" aria-pressed="true">Grouped</button><button type="button" aria-pressed="false">Single</button><button type="button" aria-pressed="false">Tray</button><button type="button" aria-pressed="false">Tabs</button></div></div><div class="set-row"><div><b>Capsules sit</b></div><div class="seg sm"><button type="button" aria-pressed="true">At the edges</button><button type="button" aria-pressed="false">Beside the notch</button></div></div><div class="set-row"><div><b>Rail sits</b></div><div class="seg sm"><button type="button" aria-pressed="true">Centred</button><button type="button" aria-pressed="false">Under notch</button></div></div><div class="set-row"><div><b>Dividers</b><p>Hairlines between readings</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Dividers"></button></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 1: Layout.</figcaption>
+    </figure>
+    <figure id="sec-notch">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>2. Notch and Workspaces</h3><span class="tag line">12 controls</span></div><div class="set-row"><div><b>Workspaces</b></div><div class="seg sm"><button type="button" aria-pressed="true">At notch</button><button type="button" aria-pressed="false">Left if no notch</button><button type="button" aria-pressed="false">Left</button></div></div><div class="set-row"><div><b>Notch</b></div><div class="seg sm"><button type="button" aria-pressed="true">Black</button><button type="button" aria-pressed="false">Glass</button><button type="button" aria-pressed="false">Split</button></div></div><div class="set-row"><div><b>Current</b></div><div class="seg sm"><button type="button" aria-pressed="true">Pill</button><button type="button" aria-pressed="false">Ring</button><button type="button" aria-pressed="false">Bar</button><button type="button" aria-pressed="false">Dot</button></div></div><div class="set-row"><div><b>Top flare</b></div><span class="range-wrap"><input type="range" min="0" max="18" step="1" value="10" data-unit=" pt"><output>10 pt</output></span></div><div class="set-row"><div><b>Bottom radius</b></div><span class="range-wrap"><input type="range" min="2" max="22" step="1" value="12" data-unit=" pt"><output>12 pt</output></span></div><div class="set-row"><div><b>Side padding</b></div><span class="range-wrap"><input type="range" min="0" max="24" step="1" value="7" data-unit=" pt"><output>7 pt</output></span></div><div class="set-row"><div><b>Camera gap</b></div><span class="range-wrap"><input type="range" min="0" max="30" step="1" value="8" data-unit=" pt"><output>8 pt</output></span></div><div class="set-row"><div><b>Slot width</b></div><span class="range-wrap"><input type="range" min="18" max="36" step="1" value="26" data-unit=" pt"><output>26 pt</output></span></div><div class="set-row"><div><b>Slot height</b></div><span class="range-wrap"><input type="range" min="16" max="30" step="1" value="22" data-unit=" pt"><output>22 pt</output></span></div><div class="set-row"><div><b>Slot radius</b></div><span class="range-wrap"><input type="range" min="2" max="15" step="0.5" value="6" data-unit=" pt"><output>6 pt</output></span></div><div class="set-row"><div><b>External notch</b></div><span class="range-wrap"><input type="range" min="24" max="40" step="1" value="32" data-unit=" pt"><output>32 pt</output></span></div><div class="set-row"><div><b>External gap</b><p>Leave a camera gap in the notch tab</p></div><button type="button" class="sw" role="switch" aria-checked="false" aria-label="External gap"></button></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 2: Notch and Workspaces.</figcaption>
+    </figure>
+    <figure id="sec-glass">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>3. Glass</h3><span class="tag line">10 controls</span></div><div class="set-row"><div><b>Text</b></div><div class="seg sm"><button type="button" aria-pressed="true">Auto</button><button type="button" aria-pressed="false">Light</button><button type="button" aria-pressed="false">Dark</button></div></div><div class="set-row"><div><b>Blur</b></div><span class="range-wrap"><input type="range" min="0" max="60" step="1" value="32" data-unit=" px"><output>32 px</output></span></div><div class="set-row"><div><b>Tint</b></div><span class="range-wrap"><input type="range" min="0" max="0.95" step="0.01" value="0.20" data-unit=""><output>0.20</output></span></div><div class="set-row"><div><b>Saturation</b></div><span class="range-wrap"><input type="range" min="1" max="2.6" step="0.05" value="1.45" data-unit=" ×"><output>1.45 ×</output></span></div><div class="set-row"><div><b>Rim light</b></div><span class="range-wrap"><input type="range" min="0" max="1" step="0.05" value="0.55" data-unit=""><output>0.55</output></span></div><div class="set-row"><div><b>Highlight</b></div><span class="range-wrap"><input type="range" min="0" max="1" step="0.05" value="0.50" data-unit=""><output>0.50</output></span></div><div class="set-row"><div><b>Edge</b></div><span class="range-wrap"><input type="range" min="0" max="1" step="0.02" value="0.22" data-unit=""><output>0.22</output></span></div><div class="set-row"><div><b>Shadow</b></div><span class="range-wrap"><input type="range" min="0" max="1" step="0.05" value="0.70" data-unit=""><output>0.70</output></span></div><div class="set-row"><div><b>Panel blur</b></div><span class="range-wrap"><input type="range" min="0" max="80" step="1" value="40" data-unit=" px"><output>40 px</output></span></div><div class="set-row"><div><b>Panel tint</b></div><span class="range-wrap"><input type="range" min="0.2" max="1" step="0.01" value="0.20" data-unit=""><output>0.20</output></span></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 3: Glass.</figcaption>
+    </figure>
+    <figure id="sec-shape">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>4. Shape</h3><span class="tag line">8 controls</span></div><div class="set-row"><div><b>Height</b></div><span class="range-wrap"><input type="range" min="20" max="36" step="1" value="32" data-unit=" pt"><output>32 pt</output></span></div><div class="set-row"><div><b>Radius</b></div><span class="range-wrap"><input type="range" min="0" max="18" step="0.5" value="10" data-unit=" pt"><output>10 pt</output></span></div><div class="set-row"><div><b>Gap</b></div><span class="range-wrap"><input type="range" min="0" max="18" step="1" value="6" data-unit=" pt"><output>6 pt</output></span></div><div class="set-row"><div><b>Inner padding</b></div><span class="range-wrap"><input type="range" min="0" max="10" step="0.5" value="3" data-unit=" pt"><output>3 pt</output></span></div><div class="set-row"><div><b>Item spacing</b></div><span class="range-wrap"><input type="range" min="0" max="8" step="0.5" value="3" data-unit=" pt"><output>3 pt</output></span></div><div class="set-row"><div><b>From top</b></div><span class="range-wrap"><input type="range" min="0" max="12" step="0.5" value="6" data-unit=" pt"><output>6 pt</output></span></div><div class="set-row"><div><b>From side</b></div><span class="range-wrap"><input type="range" min="0" max="40" step="1" value="28" data-unit=" pt"><output>28 pt</output></span></div><div class="set-row"><div><b>Panel radius</b></div><span class="range-wrap"><input type="range" min="4" max="26" step="1" value="16" data-unit=" pt"><output>16 pt</output></span></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 4: Shape.</figcaption>
+    </figure>
+    <figure id="sec-type">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>5. Type</h3><span class="tag line">5 controls</span></div><div class="set-row"><div><b>Face</b></div><div class="seg sm"><button type="button" aria-pressed="true">Geist</button><button type="button" aria-pressed="false">Inter</button><button type="button" aria-pressed="false">SF</button></div></div><div class="set-row"><div><b>Size</b></div><span class="range-wrap"><input type="range" min="11" max="15" step="0.5" value="13" data-unit=" pt"><output>13 pt</output></span></div><div class="set-row"><div><b>Weight</b></div><span class="range-wrap"><input type="range" min="400" max="650" step="10" value="500" data-unit=""><output>500</output></span></div><div class="set-row"><div><b>Tracking</b></div><span class="range-wrap"><input type="range" min="-0.03" max="0.03" step="0.005" value="0.000" data-unit=" em"><output>0.000 em</output></span></div><div class="set-row"><div><b>Figures</b></div><div class="seg sm"><button type="button" aria-pressed="false">Proportional</button><button type="button" aria-pressed="true">Tabular</button></div></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 5: Type.</figcaption>
+    </figure>
+    <figure id="sec-motion">
+      <div class="card" style="background:var(--bg)"><div class="card-head"><h3>6. Motion</h3><span class="tag line">6 controls</span></div><div class="set-row"><div><b>Speed</b></div><span class="range-wrap"><input type="range" min="0.2" max="2" step="0.05" value="1.50" data-unit=" ×"><output>1.50 ×</output></span></div><div class="set-row"><div><b>Bounce</b></div><span class="range-wrap"><input type="range" min="0" max="1" step="0.05" value="1.00" data-unit=""><output>1.00</output></span></div><div class="set-row"><div><b>Stagger</b></div><span class="range-wrap"><input type="range" min="0" max="90" step="5" value="40" data-unit=" ms"><output>40 ms</output></span></div><div class="set-row"><div><b>Panels open</b></div><div class="seg sm"><button type="button" aria-pressed="true">From capsule</button><button type="button" aria-pressed="false">Drop</button></div></div><div class="set-row"><div><b>Notch sweep</b><p>Light runs along the notch on switch</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Notch sweep"></button></div><div class="set-row"><div><b>Opening</b><p>Play when the bar appears</p></div><button type="button" class="sw" role="switch" aria-checked="true" aria-label="Opening"></button></div></div>
+      <figcaption><span class="st existing">existing</span> Source section 6: Motion.</figcaption>
+    </figure>
+  </div>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspaces: desktop map, keys lens and inspector · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.html">Index</a><a href="first-run.html">01 First run</a><a href="workspaces.html" class=cur>02 Workspaces</a><a href="bar.html">03 Bar</a><a href="bar-presets.html">04 Bar preset</a><a href="focus.html">05 Focus</a><a href="keys.html">06 Keys</a><a href="layout-spacing.html">07 Layout</a><a href="app-rules.html">08 App rules</a><a href="events.html">09 Events</a><a href="dialogs.html">10 Dialogs</a><a href="confirmations.html">11 Confirmations</a><a href="disconnected.html">12 Disconnected</a><a href="states.html">13 States</a><a href="narrow.html">14 Narrow</a><a href="platforms.html">15 Platforms</a><span class="sep"></span><a href="first-run.html">← Previous</a><a href="bar.html">Next →</a><a class="theme-link" href="workspaces.dark.html">View dark</a></nav>
+<div class="nb" data-theme="light">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">02 · Workspaces · desktop map, keys lens and complete inspector</p>
+      <h1>Desktop map and keys lens beside the complete Workspace inspector</h1>
+      <p class="lede">Follows Leader Cuts directly: the left rail lists Workspaces, Appearance and Behaviour; the centre holds the persistent Live Desktop Map (with Visual map and Assignment table toggle) and Keys lens; the right holds the complete Workspace inspector so display overrides, custom colour swatches, actions and keys are editable in place.</p>
+    </div>
+    <div class="issues"><span class="issue">3-column studio</span><span class="issue">Persistent map</span><span class="issue">Full inline inspector</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div><span class="ann at" style="right:10px;top:-10px">1</span>
+        </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span><a href="first-run.html" class="tag info" style="text-decoration:none" id="ob-setup-chip">Setup 3 of 5</a></p>
+      <ul class="wkl" aria-label="Workspace order"><li><button type="button" class="wkr sel" data-ws-pick="Code" aria-current="true"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small><span class="state focused"><span class="mark-focused"></span>Focused · HISENSE</span></small></span><kbd class="kc xs">⌥1</kbd></button></li><li><button type="button" class="wkr" data-ws-pick="Web" aria-current="false"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">⌥2</kbd></button></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">⌥3</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">⌥4</kbd></a></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">⌥5</kbd></a></li><li><button type="button" class="wkr" data-ws-pick="Mail" aria-current="false"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small><span class="state"><span class="mark-active"></span>Active · Built-in</span></small></span><kbd class="kc xs">⌥6</kbd></button></li><li><a href="workspaces.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">⌥7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with ⌥ ↑ or ⌥ ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr" href="bar.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Night Glass · 2 displays</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr" href="keys.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer" title="Drag to resize · double-click to reset"></div>
+
+      <!-- Centre: Persistent Desktop Map + Keys Lens -->
+      <section class="centre-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">2</span>
+        
+    <div class="stage-head">
+      <div>
+        <h2>Your desktop</h2>
+        <p class="faint small">Selecting a Workspace here does not switch to it.</p>
+      </div>
+      
+        <div class="seg sm" data-tabs="mapview" role="tablist">
+          <button type="button" data-tab="visual" aria-selected="true">Visual map</button>
+          <button type="button" data-tab="table" aria-selected="false">Assignment table</button>
+        </div>
+    </div>
+    <div data-panel="mapview:visual" class="desk-map">
+      
+        <div class="disp-unit active-layer">
+          <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE <span class="tag info" style="height:17px;font-size:10px">Main</span></b><span class="faint small">Tiles · 8 pt</span></div>
+          <div class="disp-bezel"><div class="disp-screen">
+            <a href="bar.html" class="mini-bar" title="Inspect Workspace bar on HISENSE">
+              <span>Code</span>
+              <span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-slot">3</span><span class="mb-slot">4</span><span class="mb-slot">5</span></span>
+              <span>18% · 13:49</span>
+            </a>
+            <div class="mini-tiles">
+              <a href="focus.html" class="mini-win focused-ring" title="Inspect Focus highlight">
+                <div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div>
+              </a>
+              <div class="mini-stack">
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div>
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="disp-dock">
+            <button type="button" class="ws-pill sel" data-ws-pick="Code"><span class="plate xs c1">1</span>Code <span class="mark-focused"></span></button>
+            <button type="button" class="ws-pill" data-ws-pick="Web"><span class="plate xs c2">2</span>Web</button>
+            <a href="workspaces.html" class="ws-pill"><span class="plate xs c3">3</span>Chat</a>
+            <a href="workspaces.html" class="ws-pill"><span class="plate xs c6">4</span>Design</a>
+            <a href="workspaces.html" class="ws-pill"><span class="plate xs c4">5</span>Docs</a>
+            <a href="dialogs.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on HISENSE"><span class="ic ic-plus sm"></span></a>
+          </div>
+        </div>
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="faint small">Notch</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <a href="bar.html" class="mini-bar" title="Inspect Workspace bar on Built-in">
+            <span>Mail</span>
+            <span class="mb-notch"><span class="mb-slot act">6</span><span class="mb-cam"></span><span class="mb-slot">7</span></span>
+            <span>94% · 13:49</span>
+          </a>
+          <div class="mini-tiles single"><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Mail</span></div></div></div>
+        </div></div>
+        <div class="disp-dock"><button type="button" class="ws-pill" data-ws-pick="Mail"><span class="plate xs c5">6</span>Mail <span class=mark-active></span></button><a href="workspaces.html" class="ws-pill"><span class="plate xs c3">7</span>Notes</a><a href="dialogs.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on Built-in"><span class="ic ic-plus sm"></span></a></div>
+      </div>
+    </div>
+    
+    <div data-panel="mapview:table" hidden class="card" style="background:var(--bg);padding:7px 10px">
+      <table class="tbl">
+        <thead><tr><th>Workspace</th><th>Preferred</th><th>On this Mac</th><th>Resolved display</th></tr></thead>
+        <tbody>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c1">1</span><b>Code</b></span></td><td>HISENSE</td><td>Same as preferred</td><td><span class="state focused"><span class="mark-focused"></span>Focused · HISENSE</span></td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c2">2</span><b>Web</b></span></td><td>HISENSE</td><td>Same as preferred</td><td>HISENSE</td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c3">3</span><b>Chat</b></span></td><td>HISENSE</td><td>Same as preferred</td><td>HISENSE</td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c6">4</span><b>Design</b></span></td><td>HISENSE</td><td>Same as preferred</td><td>HISENSE</td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c4">5</span><b>Docs</b></span></td><td>HISENSE</td><td>Same as preferred</td><td>HISENSE</td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c5">6</span><b>Mail</b></span></td><td>Built-in Retina Display</td><td>Same as preferred</td><td><span class="state"><span class="mark-active"></span>Active · Built-in</span></td></tr>
+          <tr><td><span class="row" style="gap:5px"><span class="plate xs c3">7</span><b>Notes</b></span></td><td>Built-in Retina Display</td><td>Same as preferred</td><td>Built-in Retina Display</td></tr>
+        </tbody>
+      </table>
+    </div>
+        
+    <div class="lens-card">
+      <div class="stage-head">
+        <div>
+          <h3 style="font-size:12.5px;font-weight:650">Keys lens</h3>
+          <p class="faint small">Highlighted keys belong to the selected Workspace or command group.</p>
+        </div>
+        <div class="seg sm" data-tabs="klens" role="tablist">
+          <button type="button" data-tab="switch" aria-selected="true">Switch</button>
+          <button type="button" data-tab="send" aria-selected="false">Send and follow</button>
+          <button type="button" data-tab="step" aria-selected="false">Step</button>
+          <button type="button" data-tab="windows" aria-selected="false">Windows</button>
+        </div>
+      </div>
+      <div data-panel="klens:switch">
+        <p class="faint small" style="margin-bottom:6px">Held with <kbd class="kc xs">⌥</kbd> to switch to a Workspace</p>
+        <div class="kbd-row">
+          <span class="kbd-key c1-k sel" data-key-ws="Code"><span>1</span><span class="kk-sub">Code</span></span><span class="kbd-key c2-k" data-key-ws="Web"><span>2</span><span class="kk-sub">Web</span></span><span class="kbd-key c3-k" data-key-ws="Chat"><span>3</span><span class="kk-sub">Chat</span></span><span class="kbd-key c6-k" data-key-ws="Design"><span>4</span><span class="kk-sub">Design</span></span><span class="kbd-key c4-k" data-key-ws="Docs"><span>5</span><span class="kk-sub">Docs</span></span><span class="kbd-key c5-k" data-key-ws="Mail"><span>6</span><span class="kk-sub">Mail</span></span><span class="kbd-key c3-k" data-key-ws="Notes"><span>7</span><span class="kk-sub">Notes</span></span><span class="kbd-key empty-k"><span>8</span><span class="kk-sub">Free</span></span><span class="kbd-key empty-k"><span>9</span><span class="kk-sub">Free</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:send" hidden>
+        <p class="faint small" style="margin-bottom:6px">Held with <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> to send the focused window and follow</p>
+        <div class="kbd-row">
+          <span class="kbd-key c1-k sel" data-key-ws="Code"><span>1</span><span class="kk-sub">Code</span></span><span class="kbd-key c2-k" data-key-ws="Web"><span>2</span><span class="kk-sub">Web</span></span><span class="kbd-key c3-k" data-key-ws="Chat"><span>3</span><span class="kk-sub">Chat</span></span><span class="kbd-key c6-k" data-key-ws="Design"><span>4</span><span class="kk-sub">Design</span></span><span class="kbd-key c4-k" data-key-ws="Docs"><span>5</span><span class="kk-sub">Docs</span></span><span class="kbd-key err-k" data-key-ws="Mail"><span>6</span><span class="kk-sub">Refused</span></span><span class="kbd-key c3-k" data-key-ws="Notes"><span>7</span><span class="kk-sub">Notes</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:step" hidden>
+        <p class="faint small" style="margin-bottom:6px">Step in list order on the focused display (Stop at ends)</p>
+        <div class="kbd-row">
+          <span class="kbd-key win-k"><span>⌥ [</span><span class="kk-sub">Previous</span></span><span class="kbd-key win-k"><span>⌥ ]</span><span class="kk-sub">Next</span></span><span class="kbd-key win-k"><span>⌥ Tab</span><span class="kk-sub">Back</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:windows" hidden>
+        <p class="faint small" style="margin-bottom:6px">Focus (<kbd class="kc xs">⌥</kbd>), Move (<kbd class="kc xs">⌥ ⇧</kbd>), Join (<kbd class="kc xs">⌥ ⌃</kbd>) and single commands</p>
+        <div class="kbd-row">
+          <span class="kbd-key win-k"><span>H</span><span class="kk-sub">Left</span></span><span class="kbd-key win-k"><span>J</span><span class="kk-sub">Down</span></span><span class="kbd-key win-k"><span>K</span><span class="kk-sub">Up</span></span><span class="kbd-key win-k"><span>L</span><span class="kk-sub">Right</span></span><span class="kbd-key win-k"><span>T</span><span class="kk-sub">Layout</span></span><span class="kbd-key win-k"><span>F</span><span class="kk-sub">Float</span></span><span class="kbd-key win-k"><span>M</span><span class="kk-sub">Fill</span></span><span class="kbd-key win-k"><span>=</span><span class="kk-sub">Even</span></span><span class="kbd-key win-k"><span>B</span><span class="kk-sub">Bar</span></span>
+        </div>
+      </div>
+    </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <!-- Right: COMPLETE Workspace Inspector (no Full detail click away!) -->
+      <aside class="insp-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">3</span>
+
+        <div data-ws-detail="Code" style="display:grid;gap:11px">
+          <div class="wi-head">
+            <span class="plate lg c1">1</span>
+            <div>
+              <a href="confirmations.html#rename-1" class="wi-name" style="text-decoration:none">Code <span class="ic ic-pencil sm faint"></span></a>
+              <div class="wi-meta"><span class="state focused"><span class="mark-focused"></span>Focused</span><span>·</span><span>Workspace 1 of 7</span><span>·</span><span>Changes save as you go.</span></div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px">
+              <div class="row" style="gap:5px">
+                <button type="button" class="btn xs" disabled>Switch to</button>
+                <a href="confirmations.html#remove" class="icon-btn box" aria-label="More actions for Code"><span class="ic ic-more"></span></a>
+              </div>
+              <small class="faint" style="font-size:10.5px">This Workspace is already focused.</small>
+            </div>
+          </div>
+
+          <section id="ws-display" class="card">
+            <div class="card-head"><h3>Display</h3><a href="dialogs.html#assign-display" class="link-btn">Change in dialog</a></div>
+            <div class="cards-2col">
+              <label class="field">
+                <span class="lbl">Preferred display</span>
+                <select aria-label="Preferred display"><option>Main display</option><option selected>HISENSE · Main</option><option>Built-in Retina Display</option></select>
+                <small class="faint">Shared with your other computers</small>
+              </label>
+              <label class="field">
+                <span class="lbl">On this Mac</span>
+                <select aria-label="On this Mac"><option>Same as preferred</option><option selected>HISENSE · Main</option><option>Built-in Retina Display</option></select>
+                <button type="button" class="link-btn" style="justify-self:start">Clear this display override</button>
+              </label>
+            </div>
+            <div class="row" style="justify-content:space-between;padding-top:4px;border-top:1px solid var(--line)">
+              <span class="small faint">Showing on</span>
+              <span class="tag ok"><span class="ic ic-check sm"></span>HISENSE · Preferred display is connected</span>
+            </div>
+          </section>
+
+          <section id="ws-colour" class="card" style="position:relative">
+            <span class="ann at" style="right:-8px;top:-8px">4</span>
+            <div class="card-head"><h3>Colour</h3><span class="faint small">Auto, plate or custom hex</span></div>
+            <div class="swatches">
+              <button type="button" class="plate auto" aria-label="Auto">A</button>
+              <button type="button" class="plate c1 sel" aria-label="Blue"></button>
+              <button type="button" class="plate c2" aria-label="Teal"></button>
+              <button type="button" class="plate c3" aria-label="Green"></button>
+              <button type="button" class="plate c4" aria-label="Amber"></button>
+              <button type="button" class="plate c5" aria-label="Red"></button>
+              <button type="button" class="plate c6" aria-label="Purple"></button>
+              <span class="custom-swatch"><span class="plate xs c-custom"></span>#2e7d8a</span>
+            </div>
+            <div class="colour-bridge">
+              <div class="cb-box">
+                <span>In bar slot</span>
+                <span style="display:inline-flex;gap:3px;padding:2px 6px;border-radius:5px;background:#111214;color:#fff;font:600 10px/1.3 var(--mono)"><span style="background:var(--c1);padding:1px 5px;border-radius:3px">1</span><span style="opacity:0.55;padding:1px 3px">2</span></span>
+              </div>
+              <div class="cb-box">
+                <span>On focus ring</span>
+                <span style="width:34px;height:18px;border-radius:4px;background:var(--surface);box-shadow:0 0 0 2px var(--c1);display:inline-block"></span>
+              </div>
+            </div>
+          </section>
+
+          <section id="ws-actions" class="card">
+            <div class="card-head">
+              <div><h3>When you switch to Code</h3><p class="faint small">Runs top to bottom after leave actions, while management is on and unpaused.</p></div>
+              <a href="dialogs.html#add-action" class="btn ink xs"><span class="ic ic-plus sm"></span>Add action</a>
+            </div>
+            <ol class="act-list">
+              <li class="act-row">
+                <span class="ic ic-grip sm faint"></span>
+                <span class="act-ic"><span class="ic ic-bench sm"></span></span>
+                <span><b>Switch to Bench Deep work</b><small>Opens anything missing; leaves open windows · <span style="color:var(--ok)">✓ Ran 2 min ago</span></small></span>
+                <button type="button" class="icon-btn" aria-label="Remove"><span class="ic ic-x sm"></span></button>
+              </li>
+              <li class="act-row">
+                <span class="ic ic-grip sm faint"></span>
+                <span class="act-ic"><span class="ic ic-code sm"></span></span>
+                <span><b>Run a command</b><small><code>shortcuts run "Focus: Code"</code> · <span style="color:var(--ok)">✓ Ran 2 min ago</span></small></span>
+                <button type="button" class="icon-btn" aria-label="Remove"><span class="ic ic-x sm"></span></button>
+              </li>
+            </ol>
+            <div class="card-head" style="padding-top:4px;border-top:1px solid var(--line)">
+              <h3>When you leave Code</h3>
+              <a href="dialogs.html#add-action" class="btn xs"><span class="ic ic-plus sm"></span>Add action</a>
+            </div>
+            <ol class="act-list">
+              <li class="act-row bad">
+                <span class="ic ic-grip sm faint"></span>
+                <span class="act-ic"><span class="ic ic-url sm"></span></span>
+                <span><b>Open a URL</b><small><code>https://standup.internal</code> · <span style="color:var(--bad)">Failed · Couldn’t open URL</span></small></span>
+                <button type="button" class="icon-btn" aria-label="Remove"><span class="ic ic-x sm"></span></button>
+              </li>
+            </ol>
+          </section>
+
+          <section id="ws-links" class="card">
+            <div class="card-head"><h3>Keys and links</h3><a href="keys.html" class="link-btn">Change keys</a></div>
+            <ul class="used-list">
+              <li><span class="ic ic-key sm faint"></span>Direct · <code>workspace-switch Code</code><span class="end"><kbd class="kc xs">⌥ 1</kbd></span></li>
+              <li><span class="ic ic-arrow sm faint"></span>Direct · <code>workspace-send-and-follow Code</code><span class="end"><kbd class="kc xs">⌥ ⇧ 1</kbd></span></li>
+              <li><span class="ic ic-bench sm faint"></span>Bench <b>Deep work</b> · Lands here · 2 placements<span class="end">Benches</span></li>
+              <li><span class="ic ic-code sm faint"></span>Leader Cut <kbd class="kc xs">Right ⌘</kbd> <kbd class="kc xs">W</kbd> <kbd class="kc xs">1</kbd><span class="end">Edit by hand</span></li>
+            </ul>
+          </section>
+        </div>
+
+        <div data-ws-detail="Web" hidden style="display:grid;gap:11px">
+          <div class="wi-head">
+            <span class="plate lg c2">2</span>
+            <div>
+              <b style="font-size:19px">Web</b>
+              <div class="wi-meta"><span>Not shown</span><span>·</span><span>Workspace 2 of 7</span><span>·</span><span>3 parked windows</span></div>
+            </div>
+            <button type="button" class="btn ink xs">Switch to</button>
+          </div>
+          <div class="card">
+            <h3>Display and links</h3>
+            <p class="sub small">Display when selected: <b>HISENSE</b> (Same as preferred). Switch with <kbd class="kc xs">⌥ 2</kbd>, send and follow with <kbd class="kc xs">⌥ ⇧ 2</kbd>. No actions yet.</p>
+          </div>
+        </div>
+
+        <div data-ws-detail="Mail" hidden style="display:grid;gap:11px">
+          <div class="wi-head">
+            <span class="plate lg c5">6</span>
+            <div>
+              <b style="font-size:19px">Mail</b>
+              <div class="wi-meta"><span class="state"><span class="mark-active"></span>Active · Built-in Retina Display</span><span>·</span><span>Workspace 6 of 7</span></div>
+            </div>
+            <button type="button" class="btn ink xs">Switch to</button>
+          </div>
+          <div class="card">
+            <h3>Display and links</h3>
+            <p class="sub small">Showing on <b>Built-in Retina Display</b>. Switch with <kbd class="kc xs">⌥ 6</kbd>. Send and follow key <kbd class="kc xs">⌥ ⇧ 6</kbd> is held by another app.</p>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>Three-column Leader Cuts layout</b><p>Rail on the left, persistent Desktop Map and lens in the centre, and the complete Workspace inspector beside them. At 1040 pt and 860 pt the columns reflow cleanly.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">2</span><b>Map plus four-view Keys lens</b><p>Clicking Code, Web or Mail updates both the inspector and the highlighted key on the lens below, without switching live windows. Toggle Assignment table for the full tabular view.</p><span class="st new">new</span></div>
+    <div class="note"><span class="ann">3</span><b>Complete inspector in place</b><p>Display override (with Clear this display override), colour swatches, When you switch to, When you leave, and Keys and links are all editable here without a separate Full detail hop.</p><span class="st changed">changed</span></div>
+    <div class="note"><span class="ann">4</span><b>Custom hex and live colour bridge</b><p>Keeps custom <code>#rrggbb</code> swatches from <code>tiling.toml</code> and previews how the Workspace colour looks in a bar slot and on a Focus highlight ring.</p><span class="st new">new</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

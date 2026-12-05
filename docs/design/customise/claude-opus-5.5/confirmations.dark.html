@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirmations and small dialogs (dark)</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#050607}
+.export-nav{position:sticky;top:0;z-index:50;display:flex;gap:16px;padding:8px 16px;font:600 12.5px/1.4 ui-sans-serif,system-ui,sans-serif;background:#101113;border-bottom:1px solid #26282d}
+.export-nav a{color:#8297ff}
+
+</style>
+</head>
+<body>
+<nav class="export-nav" aria-label="Design pages"><a href="index.dark.html">Design index</a><a href="confirmations.html">View light</a><a href="remove-workspace.dark.html">← Previous</a><a href="focus.dark.html">Next →</a></nav>
+<div class="nb page" data-theme="dark" style="--pw:1760px;min-height:900px">
+<div class="board solo">
+  <div class="bhead"><div><p class="eyebrow">16 · Dialogs · confirmations</p><h1>The small dialogs, together</h1><p class="lede">Every confirmation and short form on the three pages, in one place. Most exist today; the new ones replace an immediate delete or an inline confirmation.</p></div><div class="issues"><span class="issue">dialogs</span></div></div>
+  
+  
+  <div class="below" style="grid-column:1/-1"><div class="gallery" style="--n:3">
+    <figure id="rename"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Rename Workspace" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Rename Workspace</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><div class="field"><label>Name</label><input type="text" class="focus" value="Writing"></div></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Continue</button></div>
+  </div></div><figcaption><b>Rename, step 1.</b> Existing. Continue moves to what a rename carries.</figcaption></figure>
+    <figure id="rename-2"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Rename Workspace" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Rename Workspace</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><h3 style="font-size:14px">Docs → Writing</h3><p class="sub">Workspace links, display overrides and window history move to the new name together.</p><div class="notice warn"><span class="ic ic-warn"></span><div><b>Commands that mention Docs</b><p class="mono small">nimble workspace-switch Docs</p><p>Review these commands by hand after renaming.</p></div></div></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Rename</button></div>
+  </div></div><figcaption><b>Rename, step 2.</b> Existing. Links, overrides and history move; commands that mention the old name are listed to edit by hand.</figcaption></figure>
+    <figure id="restore"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Restore positions?" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Restore positions?</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Nimble puts each window back where it was before it first tiled it, then turns management off.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Restore and turn off</button></div>
+  </div></div><figcaption><b>Restore positions.</b> Existing, from More in the strip.</figcaption></figure>
+    <figure id="suggested"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Suggested keys" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Suggested keys</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Fills the keys you haven’t set. Keys you’ve set stay as they are.</p><table class="minitable"><tbody><tr><td>Switch to Notes</td><td><span class="chord"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">7</kbd></span></td><td></td></tr><tr><td>Back to the last Workspace</td><td><span class="chord"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">Tab</kbd></span></td><td class="faint">Skipped. Another app holds it.</td></tr><tr><td>Focus left</td><td><span class="chord"><kbd class="kc xs">⌥</kbd><kbd class="kc xs">H</kbd></span></td><td></td></tr></tbody></table></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Add 2 keys</button></div>
+  </div></div><figcaption><b>Suggested keys.</b> Existing. Fills only empty keys; skipped keys say why.</figcaption></figure>
+    <figure id="clear-keys"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Clear Workspace keys?" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Clear Workspace keys?</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Removes all 17 Workspace keys. Window keys stay.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn danger solid">Clear all keys</button></div>
+  </div></div><figcaption><b>Clear Workspace keys.</b> Changed: today an inline confirmation inside Keys.</figcaption></figure>
+    <figure id="bar-preset-delete"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Delete Night?" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Delete Night?</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Every bar switches to Default. This can’t be undone.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn danger solid">Delete Night</button></div>
+  </div></div><figcaption><b>Delete a bar preset.</b> New: today Delete acts at once. The bars switch to Default.</figcaption></figure>
+    <figure id="bar-preset-rename"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Rename preset" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Rename preset</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><div class="field"><label>Name</label><input type="text" class="focus" value="Night"></div><p class="faint small">Up to 40 characters.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Rename</button></div>
+  </div></div><figcaption><b>Rename a bar preset.</b> Changed: today an inline field in place of the preset menu.</figcaption></figure>
+    <figure id="focus-preset"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Delete Calm?" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Delete Calm?</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Your own focus preset. The highlight keeps its current look.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn danger solid">Delete Calm</button></div>
+  </div></div><figcaption><b>Delete a focus preset.</b> New: today the trash button deletes at once with a toast.</figcaption></figure>
+    <figure id="focus-save"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Save as preset" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Save as preset</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><div class="field"><label>Preset name</label><input type="text" class="focus" value="Calm"></div><p class="msg">Replaces your preset of the same name.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink">Replace</button></div>
+  </div></div><figcaption><b>Save a focus preset.</b> Changed: today an inline form under the preview. Replace when the name is taken.</figcaption></figure>
+    <figure id="stale"><div style="display:grid"><div class="dlg" role="dialog" aria-label="New Workspace" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>New Workspace</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><div class="notice bad"><span class="ic ic-warn"></span><div>tiling.toml changed since you opened this. Reload to see the latest. <button class="btn sm">Reload</button></div></div></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink" disabled>Create</button></div>
+  </div></div><figcaption><b>A save that went stale.</b> Existing: any dialog that saves shows the error, and Reload when the file changed underneath.</figcaption></figure>
+    <figure id="name-error"><div style="display:grid"><div class="dlg" role="dialog" aria-label="New Workspace" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>New Workspace</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><div class="field"><label>Name</label><input type="text" class="bad" value="code"><span class="msg bad">Code already uses that name. Names ignore case.</span></div></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn ink" disabled>Create</button></div>
+  </div></div><figcaption><b>Name problems.</b> Existing rules, shown under the field.</figcaption></figure>
+    <figure id="remove-last"><div style="display:grid"><div class="dlg" role="dialog" aria-label="Remove Code?" style="width:460px;max-width:100%">
+    <div class="dlg-head"><div><h2>Remove Code?</h2></div><a href="desktop.dark.html" class="icon-btn" data-close aria-label="Close (Esc)"><span class="ic ic-x"></span></a></div>
+    <div class="dlg-body"><p class="sub">Windows stay on their displays. With management on, each display tiles as one group.</p></div>
+    <div class="dlg-foot"><button class="btn ghost">Cancel</button><button class="btn danger solid">Remove Code</button></div>
+  </div></div><figcaption><b>Remove the last Workspace.</b> Existing wording.</figcaption></figure>
+  </div></div>
+</div>
+</div>
+<script src="prototype.js" defer></script>
+</body>
+</html>

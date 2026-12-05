@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keys: keyboard lens, Workspace keys and window commands · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html">03 Bar</a><a href="bar-presets.dark.html">04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html" class=cur>06 Keys</a><a href="layout-spacing.dark.html">07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html">10 Dialogs</a><a href="confirmations.dark.html">11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="focus.dark.html">← Previous</a><a href="layout-spacing.dark.html">Next →</a><a class="theme-link" href="keys.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">06 · Behaviour · Keys</p>
+      <h1>Keys: keyboard lens, all 7 Workspaces and every window command</h1>
+      <p class="lede">Draws every Workspace key row, Step controls, the full 12-cell direction grid (Focus, Move, Join by Left, Down, Up, Right), all 13 single window and bar commands with their hints, recording, clashes and reserved notices.</p>
+    </div>
+    <div class="issues"><span class="issue">7 Workspaces</span><span class="issue">12 direction keys</span><span class="issue">13 single commands</span></div>
+  </div>
+
+  <div class="win">
+    
+    <div class="titlebar"><span class="lights"><i></i><i></i><i></i></span><span style="margin:0 auto;padding-right:42px">Nimble</span></div>
+    <header class="toolbar">
+      <div class="logo">
+  <svg viewBox="0 0 120 120" role="img" aria-label="Nimble">
+    <rect x="14" y="16" width="42" height="88" rx="11" fill="currentColor"></rect>
+    <rect x="64" y="64" width="42" height="40" rx="11" fill="currentColor" opacity="0.34"></rect>
+    <rect x="64" y="16" width="42" height="40" rx="11" fill="var(--accent)" transform="translate(6 -7) rotate(-13 85 36)"></rect>
+  </svg>
+  <span aria-hidden="true">n<span class="ni">ı</span>mble</span>
+</div>
+      <nav class="seg" aria-label="Sections">
+        <button type="button" aria-current="page">Workspaces</button>
+        <button type="button" aria-current="false">Benches</button>
+        <button type="button" aria-current="false">Leader Cuts</button>
+      </nav>
+      
+      <div class="tb-right">
+        <span class="tb-status"><span>Leaders</span><span class="live"></span><kbd class="kc xs">Right ⌘</kbd></span>
+        <button type="button" class="gear" aria-label="Settings"><span class="ic ic-gear"></span></button>
+        <span class="tb-ver"><span class="mono">0.37.0</span><span class="chan">Edge</span></span>
+      </div>
+    </header>
+    
+        <div class="mgr" style="position:relative">
+          <div class="mgr-state"><span class="live"></span><b>Managing windows</b><span class="why">2 displays · 14 windows tiled</span></div>
+          <div class="mgr-acts">
+            <button type="button" class="btn sm"><span class="ic ic-pause sm"></span>Pause</button>
+            <button type="button" class="btn sm">More <span class="ic ic-down sm faint"></span></button>
+          </div>
+        </div>
+    <div class="studio">
+      
+    <aside class="list-pane" aria-label="Workspaces and desktop layers">
+      <div class="lp-head">
+        <h1>Workspaces</h1>
+        <div class="row" style="gap:4px">
+          <a class="btn ink xs" href="dialogs.dark.html#new-workspace" style="text-decoration:none"><span class="ic ic-plus sm"></span>New</a>
+          <button type="button" class="icon-btn" aria-label="Fold sidebar" title="Fold sidebar"><span class="ic ic-chevback"></span></button>
+        </div>
+      </div>
+      <p class="lp-sub"><span>7 Workspaces</span></p>
+      <ul class="wkl" aria-label="Workspace order"><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c1">1</span><span class="wkr-txt"><b>Code</b><small><span class="state focused"><span class="mark-focused"></span>Focused · HISENSE</span></small></span><kbd class="kc xs">⌥1</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c2">2</span><span class="wkr-txt"><b>Web</b><small>HISENSE</small></span><kbd class="kc xs">⌥2</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">3</span><span class="wkr-txt"><b>Chat</b><small>HISENSE</small></span><kbd class="kc xs">⌥3</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c6">4</span><span class="wkr-txt"><b>Design</b><small>HISENSE</small></span><kbd class="kc xs">⌥4</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c4">5</span><span class="wkr-txt"><b>Docs</b><small>HISENSE</small></span><kbd class="kc xs">⌥5</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c5">6</span><span class="wkr-txt"><b>Mail</b><small><span class="state"><span class="mark-active"></span>Active · Built-in</span></small></span><kbd class="kc xs">⌥6</kbd></a></li><li><a href="workspaces.dark.html" class="wkr"><span class="ic ic-grip grip"></span><span class="plate c3">7</span><span class="wkr-txt"><b>Notes</b><small>Built-in</small></span><kbd class="kc xs">⌥7</kbd></a></li></ul>
+      <small class="faint" style="padding:0 5px;font-size:10.5px">Reorder with ⌥ ↑ or ⌥ ↓.</small>
+      <p class="lp-group">Appearance</p>
+      <ul class="wkl">
+        
+        <li><a class="navr" href="bar.dark.html">
+          <span class="navic"><span class="ic ic-bar"></span></span>
+          <span><b>Workspace bar <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Night Glass · 2 displays</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="focus.dark.html">
+          <span class="navic"><span class="ic ic-focus"></span></span>
+          <span><b>Focus highlight <span class="live" style="width:6px;height:6px;box-shadow:none"></span></b><small>On · Frame</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+      <p class="lp-group">Behaviour</p>
+      <ul class="wkl">
+        <li><a class="navr sel" href="keys.dark.html">
+          <span class="navic"><span class="ic ic-key"></span></span>
+          <span><b>Keys</b><small>31 set</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="layout-spacing.dark.html">
+          <span class="navic"><span class="ic ic-tiles"></span></span>
+          <span><b>Layout and spacing</b><small>Tiles · 8 pt · Animated</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="app-rules.dark.html">
+          <span class="navic"><span class="ic ic-float"></span></span>
+          <span><b>App rules</b><small>6 rules · OpenWhispr</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+        <li><a class="navr" href="events.dark.html">
+          <span class="navic"><span class="ic ic-play"></span></span>
+          <span><b>Events</b><small>2 hooks · 1 failed</small></span>
+          <span class="ic ic-right faint sm"></span>
+        </a></li>
+      </ul>
+    </aside>
+      <div class="lc-resizer"></div>
+
+      <!-- Centre: Persistent Map + 4-view Keyboard Lens -->
+      <section class="centre-col">
+        
+    <div class="stage-head">
+      <div>
+        <h2>Your desktop</h2>
+        <p class="faint small">Selecting a Workspace here does not switch to it.</p>
+      </div>
+      
+    </div>
+    <div data-panel="mapview:visual" class="desk-map">
+      
+        <div class="disp-unit active-layer">
+          <div class="disp-unit-head"><b><span class="ic ic-display sm"></span>HISENSE <span class="tag info" style="height:17px;font-size:10px">Main</span></b><span class="faint small">Tiles · 8 pt</span></div>
+          <div class="disp-bezel"><div class="disp-screen">
+            <a href="bar.dark.html" class="mini-bar" title="Inspect Workspace bar on HISENSE">
+              <span>Code</span>
+              <span class="mb-ws"><span class="mb-slot on">1</span><span class="mb-slot">2</span><span class="mb-slot">3</span><span class="mb-slot">4</span><span class="mb-slot">5</span></span>
+              <span>18% · 13:49</span>
+            </a>
+            <div class="mini-tiles">
+              <a href="focus.dark.html" class="mini-win focused-ring" title="Inspect Focus highlight">
+                <div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Zed</span></div>
+              </a>
+              <div class="mini-stack">
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Ghostty</span></div></div>
+                <div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Safari</span></div></div>
+              </div>
+            </div>
+          </div></div>
+          <div class="disp-dock">
+            <a href="workspaces.dark.html" class="ws-pill sel"><span class="plate xs c1">1</span>Code <span class="mark-focused"></span></a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c2">2</span>Web</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">3</span>Chat</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c6">4</span>Design</a>
+            <a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c4">5</span>Docs</a>
+            <a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on HISENSE"><span class="ic ic-plus sm"></span></a>
+          </div>
+        </div>
+      <div class="disp-unit">
+        <div class="disp-unit-head"><b><span class="ic ic-laptop sm"></span>Built-in Retina Display</b><span class="faint small">Notch</span></div>
+        <div class="disp-bezel"><div class="disp-screen">
+          <a href="bar.dark.html" class="mini-bar" title="Inspect Workspace bar on Built-in">
+            <span>Mail</span>
+            <span class="mb-notch"><span class="mb-slot act">6</span><span class="mb-cam"></span><span class="mb-slot">7</span></span>
+            <span>94% · 13:49</span>
+          </a>
+          <div class="mini-tiles single"><div class="mini-win"><div class="mw-bar"><span class="mw-dot"></span><span class="mw-dot"></span><span class="mw-title">Mail</span></div></div></div>
+        </div></div>
+        <div class="disp-dock"><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c5">6</span>Mail <span class=mark-active></span></a><a href="workspaces.dark.html" class="ws-pill"><span class="plate xs c3">7</span>Notes</a><a href="dialogs.dark.html#new-workspace" class="ws-pill-add" aria-label="New Workspace on Built-in"><span class="ic ic-plus sm"></span></a></div>
+      </div>
+    </div>
+    
+        
+    <div class="lens-card">
+      <div class="stage-head">
+        <div>
+          <h3 style="font-size:12.5px;font-weight:650">Keys lens</h3>
+          <p class="faint small">Highlighted keys belong to the selected Workspace or command group.</p>
+        </div>
+        <div class="seg sm" data-tabs="klens" role="tablist">
+          <button type="button" data-tab="switch" aria-selected="true">Switch</button>
+          <button type="button" data-tab="send" aria-selected="false">Send and follow</button>
+          <button type="button" data-tab="step" aria-selected="false">Step</button>
+          <button type="button" data-tab="windows" aria-selected="false">Windows</button>
+        </div>
+      </div>
+      <div data-panel="klens:switch">
+        <p class="faint small" style="margin-bottom:6px">Held with <kbd class="kc xs">⌥</kbd> to switch to a Workspace</p>
+        <div class="kbd-row">
+          <span class="kbd-key c1-k sel" data-key-ws="Code"><span>1</span><span class="kk-sub">Code</span></span><span class="kbd-key c2-k" data-key-ws="Web"><span>2</span><span class="kk-sub">Web</span></span><span class="kbd-key c3-k" data-key-ws="Chat"><span>3</span><span class="kk-sub">Chat</span></span><span class="kbd-key c6-k" data-key-ws="Design"><span>4</span><span class="kk-sub">Design</span></span><span class="kbd-key c4-k" data-key-ws="Docs"><span>5</span><span class="kk-sub">Docs</span></span><span class="kbd-key c5-k" data-key-ws="Mail"><span>6</span><span class="kk-sub">Mail</span></span><span class="kbd-key c3-k" data-key-ws="Notes"><span>7</span><span class="kk-sub">Notes</span></span><span class="kbd-key empty-k"><span>8</span><span class="kk-sub">Free</span></span><span class="kbd-key empty-k"><span>9</span><span class="kk-sub">Free</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:send" hidden>
+        <p class="faint small" style="margin-bottom:6px">Held with <kbd class="kc xs">⌥</kbd> <kbd class="kc xs">⇧</kbd> to send the focused window and follow</p>
+        <div class="kbd-row">
+          <span class="kbd-key c1-k sel" data-key-ws="Code"><span>1</span><span class="kk-sub">Code</span></span><span class="kbd-key c2-k" data-key-ws="Web"><span>2</span><span class="kk-sub">Web</span></span><span class="kbd-key c3-k" data-key-ws="Chat"><span>3</span><span class="kk-sub">Chat</span></span><span class="kbd-key c6-k" data-key-ws="Design"><span>4</span><span class="kk-sub">Design</span></span><span class="kbd-key c4-k" data-key-ws="Docs"><span>5</span><span class="kk-sub">Docs</span></span><span class="kbd-key err-k" data-key-ws="Mail"><span>6</span><span class="kk-sub">Refused</span></span><span class="kbd-key c3-k" data-key-ws="Notes"><span>7</span><span class="kk-sub">Notes</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:step" hidden>
+        <p class="faint small" style="margin-bottom:6px">Step in list order on the focused display (Stop at ends)</p>
+        <div class="kbd-row">
+          <span class="kbd-key win-k"><span>⌥ [</span><span class="kk-sub">Previous</span></span><span class="kbd-key win-k"><span>⌥ ]</span><span class="kk-sub">Next</span></span><span class="kbd-key win-k"><span>⌥ Tab</span><span class="kk-sub">Back</span></span>
+        </div>
+      </div>
+      <div data-panel="klens:windows" hidden>
+        <p class="faint small" style="margin-bottom:6px">Focus (<kbd class="kc xs">⌥</kbd>), Move (<kbd class="kc xs">⌥ ⇧</kbd>), Join (<kbd class="kc xs">⌥ ⌃</kbd>) and single commands</p>
+        <div class="kbd-row">
+          <span class="kbd-key win-k"><span>H</span><span class="kk-sub">Left</span></span><span class="kbd-key win-k"><span>J</span><span class="kk-sub">Down</span></span><span class="kbd-key win-k"><span>K</span><span class="kk-sub">Up</span></span><span class="kbd-key win-k"><span>L</span><span class="kk-sub">Right</span></span><span class="kbd-key win-k"><span>T</span><span class="kk-sub">Layout</span></span><span class="kbd-key win-k"><span>F</span><span class="kk-sub">Float</span></span><span class="kbd-key win-k"><span>M</span><span class="kk-sub">Fill</span></span><span class="kbd-key win-k"><span>=</span><span class="kk-sub">Even</span></span><span class="kbd-key win-k"><span>B</span><span class="kk-sub">Bar</span></span>
+        </div>
+      </div>
+    </div>
+        <div class="card" style="background:var(--bg)">
+          <div class="card-head"><h3>Inline conflict and reserved states</h3></div>
+          <div class="notice warn" style="align-items:center;justify-content:space-between">
+            <span><kbd class="kc xs">⌥ 1</kbd> already switches to Code.</span>
+            <span class="row" style="gap:5px"><button type="button" class="btn xs">Use it here</button><button type="button" class="btn xs ghost">Keep ⌥ 2</button></span>
+          </div>
+          <div class="notice bad"><span class="ic ic-lock sm"></span><span><kbd class="kc xs">⌘ Q</kbd> is reserved by macOS. Choose another key.</span></div>
+          <p class="faint small">When no Workspaces exist: “Add a Workspace to give it keys.” On Windows and Linux: “Saved here and used on your Mac, where Nimble manages windows.”</p>
+        </div>
+      </section>
+
+      <div class="col-rule"></div>
+
+      <!-- Right: Full Keys Inspector -->
+      <aside class="insp-col" style="position:relative">
+        <span class="ann at" style="right:10px;top:-10px">1</span>
+        <div class="stage-head">
+          <div><h2 style="font-size:18px">Keys</h2><p class="faint small">These work anywhere while Nimble manages windows. Esc cancels; Backspace clears.</p></div>
+          <div class="row" style="gap:5px">
+            <a href="confirmations.dark.html#suggested-keys" class="btn xs">Use the suggested keys…</a>
+            <button type="button" class="btn xs">Match digit keys to the order</button>
+            <a href="confirmations.dark.html#clear-keys" class="btn xs ghost danger">Clear Workspace keys</a>
+          </div>
+        </div>
+
+        <section id="workspace-keys" class="card">
+          <h3>Workspaces (all 7)</h3>
+          <table class="tbl">
+            <thead><tr><th>Workspace</th><th>Switch to it</th><th>Send window and follow</th></tr></thead>
+            <tbody><tr><td><span class="row" style="gap:6px"><span class="plate xs c1">1</span><b>Code</b></span></td><td><button type="button" class="kc sm">⌥ 1</button></td><td><button type="button" class="kc sm">⌥ ⇧ 1</button> </td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c2">2</span><b>Web</b></span></td><td><button type="button" class="kc sm">⌥ 2</button></td><td><button type="button" class="kc sm">⌥ ⇧ 2</button> <small class="faint">also ⌥ W</small></td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c3">3</span><b>Chat</b></span></td><td><button type="button" class="kc sm">⌥ 3</button></td><td><button type="button" class="kc sm">⌥ ⇧ 3</button> </td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c6">4</span><b>Design</b></span></td><td><button type="button" class="kc sm">⌥ 4</button></td><td><button type="button" class="kc sm">⌥ ⇧ 4</button> </td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c4">5</span><b>Docs</b></span></td><td><button type="button" class="kc sm">⌥ 5</button></td><td><button type="button" class="kc sm">⌥ ⇧ 5</button> </td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c5">6</span><b>Mail</b></span></td><td><button type="button" class="kc sm listening">Press keys…</button></td><td><button type="button" class="kc sm bad">⌥ ⇧ 6</button> <small style="color:var(--warn)">Another app holds this key</small></td></tr><tr><td><span class="row" style="gap:6px"><span class="plate xs c3">7</span><b>Notes</b></span></td><td><button type="button" class="kc sm">⌥ 7</button></td><td><button type="button" class="kc sm empty">—</button> </td></tr></tbody>
+          </table>
+        </section>
+
+        <section id="step-keys" class="card">
+          <h3>Step through Workspaces</h3>
+          <p class="faint small">In list order, on the focused display.</p>
+          <div class="row" style="justify-content:space-between">
+            <span class="small">Previous <kbd class="kc sm">⌥ [</kbd></span>
+            <span class="small">Next <kbd class="kc sm">⌥ ]</kbd></span>
+            <span class="small">Back <kbd class="kc sm">⌥ Tab</kbd> <span class="faint">(Last Workspace)</span></span>
+          </div>
+          <div class="set-row" style="padding-bottom:0">
+            <div><b>At the ends</b><p>Stop · ⌥ ] on Notes does nothing. Leader Cuts keep their own setting.</p></div>
+            <div class="seg sm"><button type="button" aria-pressed="true">Stop</button><button type="button">Wrap around</button></div>
+          </div>
+        </section>
+
+        <section id="window-grid" class="card" style="position:relative">
+          <span class="ann at" style="right:-8px;top:-8px">2</span>
+          <h3>Windows: directions</h3>
+          <table class="tbl">
+            <thead><tr><th>Action</th><th>Left</th><th>Down</th><th>Up</th><th>Right</th></tr></thead>
+            <tbody>
+              <tr><td><b>Focus</b><br><small class="faint">Move focus to neighbour</small></td><td><kbd class="kc xs">⌥ H</kbd></td><td><kbd class="kc xs">⌥ J</kbd></td><td><kbd class="kc xs">⌥ K</kbd></td><td><kbd class="kc xs">⌥ L</kbd></td></tr>
+              <tr><td><b>Move</b><br><small class="faint">Swap with neighbour</small></td><td><kbd class="kc xs">⌥ ⇧ H</kbd></td><td><kbd class="kc xs">⌥ ⇧ J</kbd></td><td><kbd class="kc xs">⌥ ⇧ K</kbd></td><td><kbd class="kc xs">⌥ ⇧ L</kbd></td></tr>
+              <tr><td><b>Join</b><br><small class="faint">Group with neighbour</small></td><td><kbd class="kc xs">⌥ ⌃ H</kbd></td><td><kbd class="kc xs">⌥ ⌃ J</kbd></td><td><kbd class="kc xs">⌥ ⌃ K</kbd></td><td><kbd class="kc xs">⌥ ⌃ L</kbd></td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="window-single" class="card">
+          <h3>Windows, bar and display (13 commands)</h3>
+          <div class="set-row" style="padding:6px 0"><div><b>Previous window</b><p>In layout order</p></div><button type="button" class="kc sm">⌥ ,</button></div><div class="set-row" style="padding:6px 0"><div><b>Next window</b><p>In layout order</p></div><button type="button" class="kc sm">⌥ .</button></div><div class="set-row" style="padding:6px 0"><div><b>Shrink</b><p>By 50 points</p></div><button type="button" class="kc sm">⌥ -</button></div><div class="set-row" style="padding:6px 0"><div><b>Grow</b><p>By 50 points</p></div><button type="button" class="kc sm">⌥ =</button></div><div class="set-row" style="padding:6px 0"><div><b>Even out sizes</b></div><button type="button" class="kc sm">⌥ 0</button></div><div class="set-row" style="padding:6px 0"><div><b>Tiles or Accordion</b><p>For the focused window’s group</p></div><button type="button" class="kc sm">⌥ T</button></div><div class="set-row" style="padding:6px 0"><div><b>Float or tile</b><p>Takes it out of the layout, or puts it back</p></div><button type="button" class="kc sm">⌥ F</button></div><div class="set-row" style="padding:6px 0"><div><b>Fill the display</b><p>Inside the edge gaps; press again to go back</p></div><button type="button" class="kc sm">⌥ M</button></div><div class="set-row" style="padding:6px 0"><div><b>Flatten the layout</b><p>Puts every window back in one row</p></div><button type="button" class="kc sm empty">—</button></div><div class="set-row" style="padding:6px 0"><div><b>Close other windows</b></div><button type="button" class="kc sm empty">—</button></div><div class="set-row" style="padding:6px 0"><div><b>Focus the Workspace bar</b><p>Arrows move, Return switches, Esc leaves</p></div><button type="button" class="kc sm">⌥ B</button></div><div class="set-row" style="padding:6px 0"><div><b>Keep the display awake</b><p>Press again to let the display sleep</p></div><button type="button" class="kc sm">⌥ A</button></div><div class="set-row" style="padding:6px 0"><div><b>Show or hide Nimble</b><p>Built in on macOS, and works with management off</p></div><button type="button" class="kc sm">⌥ ⌘ N</button></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <aside class="notes" aria-label="Notes">
+    <h2>Notes</h2>
+    <div class="note"><span class="ann">1</span><b>All 7 Workspaces drawn</b><p>Shows primary chords, multi-chord <code>also</code> aliases, listening state (Press keys…), refused key warning, inline clash resolution and reserved key lock.</p><span class="st existing">existing</span></div>
+    <div class="note"><span class="ann">2</span><b>Complete Windows matrix and list</b><p>Draws all 12 directional cells (Focus, Move, Join) and all 13 single commands with their exact source names and hints, including Focus the Workspace bar, Keep the display awake and Show or hide Nimble.</p><span class="st existing">existing</span></div>
+  </aside>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>

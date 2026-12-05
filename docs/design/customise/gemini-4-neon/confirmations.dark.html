@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirmations, small dialogs and error states · Nimble design study</title>
+<link rel="stylesheet" href="nimble.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+</head>
+<body>
+<nav class="export-nav" aria-label="Design study pages"><a href="index.dark.html">Index</a><a href="first-run.dark.html">01 First run</a><a href="workspaces.dark.html">02 Workspaces</a><a href="bar.dark.html">03 Bar</a><a href="bar-presets.dark.html">04 Bar preset</a><a href="focus.dark.html">05 Focus</a><a href="keys.dark.html">06 Keys</a><a href="layout-spacing.dark.html">07 Layout</a><a href="app-rules.dark.html">08 App rules</a><a href="events.dark.html">09 Events</a><a href="dialogs.dark.html">10 Dialogs</a><a href="confirmations.dark.html" class=cur>11 Confirmations</a><a href="disconnected.dark.html">12 Disconnected</a><a href="states.dark.html">13 States</a><a href="narrow.dark.html">14 Narrow</a><a href="platforms.dark.html">15 Platforms</a><span class="sep"></span><a href="dialogs.dark.html">← Previous</a><a href="disconnected.dark.html">Next →</a><a class="theme-link" href="confirmations.html">View light</a></nav>
+<div class="nb" data-theme="dark">
+<div class="board-wrap">
+
+<div class="board solo" style="gap:20px">
+  <div class="bhead">
+    <div>
+      <p class="eyebrow">11 · Confirmations, small dialogs and error states</p>
+      <h1>Every confirmation, small dialog and dialog error state</h1>
+      <p class="lede">Shown side by side so every destructive action, rename review, key plan and error recovery path can be reviewed and linked directly. Cancel and Esc never apply the draft.</p>
+    </div>
+    <div class="issues"><span class="issue">13 dialogs</span><span class="issue">Stale and validation errors</span></div>
+  </div>
+
+  <div class="gallery" style="--cols:3">
+    <figure id="rename-1">
+      <div class="dlg"><div class="dlg-head"><div><h2>Rename Workspace</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><label class="field"><span class="lbl">Name</span><input type="text" value="Build"></label></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Continue</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Rename, step 1.</b> Validates non-blank, duplicate (case-insensitive) and control characters.</figcaption>
+    </figure>
+
+    <figure id="rename-2">
+      <div class="dlg"><div class="dlg-head"><div><h2>Rename Workspace</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <b class="small">Code → Build</b>
+          <p class="sub small">Workspace links, display overrides and window history move to the new name together.</p>
+          <div class="notice warn"><span class="ic ic-warn"></span><div><b>Commands that mention Code</b><p class="mono small">nimble workspace-switch Code</p><p>Review these commands by hand after renaming.</p></div></div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Rename</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Rename, step 2.</b> Lists everything that moves and flags shell commands for manual review.</figcaption>
+    </figure>
+
+    <figure id="remove">
+      <div class="dlg"><div class="dlg-head"><div><h2>Remove Code?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Move its windows and Bench targets to</span><select><option selected>Web</option><option>Chat</option></select></label>
+          <ol class="sub small" style="margin:0;padding-left:16px"><li>Parked windows come back first.</li><li>Windows and Bench targets move to Web. Keys and display overrides are removed.</li></ol>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn danger solid xs">Remove Code</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Remove Workspace.</b> Recovers parked windows first; failed non-stale removals offer Bring all windows back.</figcaption>
+    </figure>
+
+    <figure id="remove-last">
+      <div class="dlg"><div class="dlg-head"><div><h2>Remove Code?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><p class="sub small">Windows stay on their displays. With management on, each display tiles as one group. Bench targets are cleared.</p></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn danger solid xs">Remove Code</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Remove last Workspace.</b> Leaves window management running with one group per display.</figcaption>
+    </figure>
+
+    <figure id="restore">
+      <div class="dlg"><div class="dlg-head"><div><h2>Restore positions?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><p class="sub small">Nimble puts each window back where it was before it first tiled it, then turns management off.</p></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Restore and turn off</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Restore positions.</b> Triggered from Management Strip › More.</figcaption>
+    </figure>
+
+    <figure id="suggested-keys">
+      <div class="dlg"><div class="dlg-head"><div><h2>Suggested keys</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <p class="sub small">Fills the keys you haven’t set. Keys you’ve set stay as they are.</p>
+          <table class="tbl"><tbody>
+            <tr><td>Switch to Notes</td><td><kbd class="kc xs">⌥ 7</kbd></td><td></td></tr>
+            <tr><td>Back to the last Workspace</td><td><kbd class="kc xs">⌥ Tab</kbd></td><td class="faint">Skipped. Another app holds it.</td></tr>
+            <tr><td>Focus left</td><td><kbd class="kc xs">⌥ H</kbd></td><td></td></tr>
+          </tbody></table>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Add 2 keys</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Suggested keys.</b> Grouped into Workspaces and Windows; shows skipped reasons.</figcaption>
+    </figure>
+
+    <figure id="clear-keys">
+      <div class="dlg"><div class="dlg-head"><div><h2>Clear Workspace keys?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><p class="sub small">Remove all 17 Workspace keys? Window keys stay.</p></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn danger solid xs">Clear all keys</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>Clear Workspace keys.</b> Promoted from an inline alert card inside Keys to a confirmation dialog.</figcaption>
+    </figure>
+
+    <figure id="bar-preset-rename">
+      <div class="dlg"><div class="dlg-head"><div><h2>Rename bar preset</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><label class="field"><span class="lbl">Preset name</span><input type="text" value="Night Glass" maxlength="40"><small class="faint">Up to 40 characters.</small></label></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Rename</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>Rename bar preset.</b> Replaces the inline blur-on-save input with explicit Save and Cancel.</figcaption>
+    </figure>
+
+    <figure id="bar-preset-delete">
+      <div class="dlg"><div class="dlg-head"><div><h2>Delete Night Glass?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><p class="sub small">Every Workspace bar switches back to Default. This cannot be undone.</p></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn danger solid xs">Delete Night Glass</button></div>
+      </div>
+      <figcaption><span class="st new">new</span> <b>Delete bar preset.</b> Today Delete acts immediately without confirmation.</figcaption>
+    </figure>
+
+    <figure id="focus-save">
+      <div class="dlg"><div class="dlg-head"><div><h2>Save as preset</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Preset name</span><input type="text" value="Calm" maxlength="32"></label>
+          <p class="faint small">Replaces your preset of the same name. Built-in names (Frame, Aura, Spotlight, Corners, Tag, Flash) cannot be replaced.</p>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs">Replace</button></div>
+      </div>
+      <figcaption><span class="st changed">changed</span> <b>Save Focus preset.</b> Replaces the inline save form under the preview; validates length and collisions.</figcaption>
+    </figure>
+
+    <figure id="focus-delete">
+      <div class="dlg"><div class="dlg-head"><div><h2>Delete Calm?</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body"><p class="sub small">Your saved Focus preset will be removed. The highlight keeps its current look under Custom.</p></div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn danger solid xs">Delete Calm</button></div>
+      </div>
+      <figcaption><span class="st new">new</span> <b>Delete Focus preset.</b> Today the trash icon deletes immediately.</figcaption>
+    </figure>
+
+    <figure id="stale-file">
+      <div class="dlg"><div class="dlg-head"><div><h2>New Workspace</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <div class="notice bad"><span class="ic ic-warn"></span><div>tiling.toml changed since you opened this dialog. Reload to see the latest. <button type="button" class="btn xs">Reload</button></div></div>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs" disabled>Create</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Stale save error.</b> Prevents overwriting external edits and provides Reload.</figcaption>
+    </figure>
+
+    <figure id="name-error">
+      <div class="dlg"><div class="dlg-head"><div><h2>New Workspace</h2></div><button type="button" class="icon-btn"><span class="ic ic-x"></span></button></div>
+        <div class="dlg-body">
+          <label class="field"><span class="lbl">Name</span><input type="text" class="bad" value="code"><span class="small" style="color:var(--bad)">Code already uses that name. Names ignore case.</span></label>
+          <p class="faint small">Control characters show: “Remove control characters from the name.”</p>
+        </div>
+        <div class="dlg-foot"><button type="button" class="btn ghost xs">Cancel</button><button type="button" class="btn ink xs" disabled>Create</button></div>
+      </div>
+      <figcaption><span class="st existing">existing</span> <b>Name validation error.</b> Shown inline under Name while disabling submit.</figcaption>
+    </figure>
+  </div>
+</div>
+</div>
+</div>
+<script src="study.js"></script>
+</body>
+</html>
