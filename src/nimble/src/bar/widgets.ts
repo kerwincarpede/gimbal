@@ -27,12 +27,14 @@ export interface WidgetChoice extends WidgetDefinition {
 }
 
 /**
- * Applies a display's saved order and choices. Saved widgets come first in their
- * saved order; widgets it has never seen follow in their default order. Saved
- * ids that no widget uses are dropped.
+ * Applies a display's saved order and choices. Saved widgets keep their saved
+ * order; a widget it has never seen takes its default place, before the first
+ * saved widget that follows it by default. Saved ids that no widget uses are
+ * dropped.
  */
 export function arrangeWidgets(saved: BarWidgetSetting[], available: WidgetDefinition[] = WIDGETS): WidgetChoice[] {
   const known = new Map(available.map((widget) => [widget.id, widget]));
+  const rank = new Map(available.map((widget, index) => [widget.id, index]));
   const seen = new Set<string>();
   const choices: WidgetChoice[] = [];
   for (const { id, enabled } of saved) {
@@ -41,9 +43,13 @@ export function arrangeWidgets(saved: BarWidgetSetting[], available: WidgetDefin
     seen.add(id);
     choices.push({ ...widget, enabled });
   }
-  for (const widget of available) {
-    if (!seen.has(widget.id)) choices.push({ ...widget, enabled: widget.defaultEnabled });
-  }
+  available.forEach((widget, index) => {
+    if (seen.has(widget.id)) return;
+    const at = choices.findIndex((choice) => seen.has(choice.id) && (rank.get(choice.id) ?? 0) > index);
+    const choice = { ...widget, enabled: widget.defaultEnabled };
+    if (at < 0) choices.push(choice);
+    else choices.splice(at, 0, choice);
+  });
   return choices;
 }
 

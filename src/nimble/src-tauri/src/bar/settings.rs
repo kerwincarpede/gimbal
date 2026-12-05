@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::layout::Layout;
+use super::preset::{self, Preset};
 
 /// Persisted under `bar` in `settings.toml`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
@@ -15,14 +16,18 @@ pub struct BarSettings {
     pub enabled: bool,
     /// Each display's choices, by macOS display UUID.
     pub displays: BTreeMap<String, DisplaySettings>,
+    /// The active preset's name. Empty, or a name not in `presets`, uses Default.
+    pub preset: String,
+    /// The user's presets by name. Default is built in and never stored.
+    pub presets: BTreeMap<String, Preset>,
 }
 
 /// One display's layout and widgets. They stay while the display is unplugged.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DisplaySettings {
-    /// `wings`, `centre-wing`, `full`, `rail-left` or `rail-right`. Anything else,
-    /// including `auto`, uses three wings on a notched display and a full bar elsewhere.
+    /// `capsules`, `centre-wing`, `full`, `rail-left` or `rail-right`. Anything else,
+    /// including `auto`, uses capsules; a saved `wings` shows capsules too.
     pub layout: String,
     /// The widgets in the order they appear. Widgets not listed keep their default.
     pub widgets: Vec<WidgetSetting>,
@@ -39,6 +44,21 @@ pub struct WidgetSetting {
 
 fn shown() -> bool {
     true
+}
+
+/// A display's widgets with the AI usage widget on when providers are added
+/// and the display never chose it, so it shows on every display.
+pub(super) fn with_ai_default(
+    mut widgets: Vec<WidgetSetting>,
+    ai_configured: bool,
+) -> Vec<WidgetSetting> {
+    if ai_configured && !widgets.iter().any(|widget| widget.id == "ai") {
+        widgets.push(WidgetSetting {
+            id: "ai".into(),
+            enabled: true,
+        });
+    }
+    widgets
 }
 
 /// A connected display and its saved choices. Mirrors `BarDisplayStatus` in `src/bar/api.ts`.
@@ -59,6 +79,10 @@ pub struct Status {
     enabled: bool,
     menu_bar_auto_hide: bool,
     displays: Vec<DisplayStatus>,
+    /// The active preset's name.
+    preset: String,
+    /// Default first, then the user's presets.
+    presets: Vec<preset::Entry>,
 }
 
 /// One display's change from the settings page.
@@ -84,6 +108,15 @@ impl BarSettings {
         if let Some(widgets) = change.widgets {
             entry.widgets = widgets;
         }
+    }
+
+    /// The values every bar draws from.
+    pub fn active_preset(&self) -> Preset {
+        preset::active(&self.preset, &self.presets)
+    }
+
+    fn change_preset(&mut self, change: preset::Change) -> Result<(), String> {
+        preset::apply(change, &mut self.preset, &mut self.presets)
     }
 }
 
@@ -137,6 +170,7 @@ pub(crate) async fn bar_settings(
     enabled: Option<bool>,
     open_menu_bar_settings: Option<bool>,
     display: Option<serde_json::Value>,
+    preset: Option<serde_json::Value>,
 ) -> Result<Status, String> {
     if window.label() != crate::background::MAIN {
         return Err("Open Nimble Settings to change the Workspace bar.".into());
@@ -155,7 +189,7 @@ pub(crate) async fn bar_settings(
                 };
                 SystemLauncher.spawn_detached("open", &[pane.into()])?;
             }
-            if enabled.is_some() || display.is_some() {
+            if enabled.is_some() || display.is_some() || preset.is_some() {
                 let runtime = app.state::<crate::runtime::RuntimeState>();
                 let mut settings = load(&app);
                 if let Some(enabled) = enabled {
@@ -166,6 +200,11 @@ pub(crate) async fn bar_settings(
                         serde_json::from_value(display).map_err(|e| e.to_string())?;
                     settings.change(change);
                 }
+                if let Some(preset) = preset {
+                    let change: preset::Change =
+                        serde_json::from_value(preset).map_err(|e| e.to_string())?;
+                    settings.change_preset(change)?;
+                }
                 let revision = runtime.set_setting(
                     "bar",
                     serde_json::to_value(settings).map_err(|e| e.to_string())?,
@@ -173,6 +212,7 @@ pub(crate) async fn bar_settings(
                 crate::runtime::announce_change(&app, &revision);
             }
             let saved = load(&app);
+            let ai_configured = super::ai_usage::configured(&app);
             let displays = super::connected_displays(&app)
                 .into_iter()
                 .map(|(id, name, notched)| {
@@ -182,7 +222,7 @@ pub(crate) async fn bar_settings(
                         name,
                         notched,
                         layout: stored_layout(&choice.layout).into(),
-                        widgets: choice.widgets,
+                        widgets: with_ai_default(choice.widgets, ai_configured),
                     }
                 })
                 .collect();
@@ -190,6 +230,8 @@ pub(crate) async fn bar_settings(
                 enabled: saved.enabled,
                 menu_bar_auto_hide: menu_bar_auto_hide(),
                 displays,
+                preset: preset::active_name(&saved.preset, &saved.presets).into(),
+                presets: preset::entries(&saved.presets),
             })
         })
         .await
@@ -197,18 +239,20 @@ pub(crate) async fn bar_settings(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (enabled, open_menu_bar_settings, display);
+        let _ = (enabled, open_menu_bar_settings, display, preset);
         Ok(Status {
             enabled: false,
             menu_bar_auto_hide: false,
             displays: Vec::new(),
+            preset: preset::DEFAULT_NAME.into(),
+            presets: preset::entries(&BTreeMap::new()),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BarSettings, DisplayChange, WidgetSetting, stored_layout};
+    use super::{BarSettings, DisplayChange, WidgetSetting, stored_layout, with_ai_default};
     use crate::runtime::{config::ConfigStore, settings};
     use serde_json::json;
 
@@ -225,6 +269,23 @@ mod tests {
         settings::save(&store, "bar", json!({"enabled": true})).unwrap();
         assert!(load().enabled);
         assert!(settings::check_settings(&json!({"bar": {"enabled": "on"}})).is_err());
+    }
+
+    #[test]
+    fn the_ai_widget_shows_once_providers_are_added_unless_the_display_chose() {
+        let ai = |widgets: &[WidgetSetting]| {
+            widgets
+                .iter()
+                .find(|widget| widget.id == "ai")
+                .map(|widget| widget.enabled)
+        };
+        assert_eq!(ai(&with_ai_default(Vec::new(), false)), None);
+        assert_eq!(ai(&with_ai_default(Vec::new(), true)), Some(true));
+        let chosen = vec![WidgetSetting {
+            id: "ai".into(),
+            enabled: false,
+        }];
+        assert_eq!(ai(&with_ai_default(chosen, true)), Some(false));
     }
 
     #[test]
@@ -274,9 +335,36 @@ mod tests {
     #[test]
     fn an_unknown_stored_layout_reports_auto() {
         assert_eq!(stored_layout("rail-right"), "rail-right");
+        assert_eq!(stored_layout("wings"), "capsules");
         for stored in ["", "auto", "sideways"] {
             assert_eq!(stored_layout(stored), "auto");
         }
+    }
+
+    #[test]
+    fn presets_save_to_shared_settings_and_default_is_never_stored() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = ConfigStore::new(folder.path());
+        let mut bar = BarSettings::default();
+        assert_eq!(bar.active_preset(), crate::bar::preset::Preset::default());
+        bar.change_preset(
+            serde_json::from_value(json!({
+                "save": {"name": "Night", "values": {"theme": "black"}},
+                "select": "Night",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        settings::save(&store, "bar", serde_json::to_value(&bar).unwrap()).unwrap();
+        let loaded: BarSettings =
+            serde_json::from_value(settings::resolve(&store, "bar").unwrap()).unwrap();
+        assert_eq!(loaded, bar);
+        assert_eq!(loaded.active_preset().theme, "black");
+        assert!(!loaded.presets.contains_key("Default"));
+        assert!(
+            settings::check_settings(&json!({"bar": {"presets": {"x": {"capH": "tall"}}}}))
+                .is_err()
+        );
     }
 
     #[test]

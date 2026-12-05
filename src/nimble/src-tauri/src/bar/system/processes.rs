@@ -22,6 +22,9 @@ pub(super) struct ProcessSample {
     pub apps: HashMap<Pid, String>,
 }
 
+/// How many apps each panel list ranks, as the studio draws it.
+const TOP_APPS: usize = 10;
+
 impl ProcessSample {
     pub(super) fn busiest(&self, before: &Self, cores: usize) -> Option<Vec<BusyApp>> {
         let capacity = u128::from(self.time.checked_sub(before.time)?) * cores as u128;
@@ -36,7 +39,8 @@ impl ProcessSample {
                 .get(&pid)
                 .filter(|old| old.started == process.started)
                 .and_then(|old| process.cpu_time.checked_sub(old.cpu_time));
-            if let Some(delta) = delta.filter(|&delta| delta > 0)
+            // Idle apps count too, at 0%, so the list fills to ten.
+            if let Some(delta) = delta
                 && let Some(app) = self.app_for(pid)
             {
                 *app_times.entry(app).or_default() += u128::from(delta);
@@ -47,7 +51,7 @@ impl ProcessSample {
         Some(
             ranked
                 .into_iter()
-                .take(3)
+                .take(TOP_APPS)
                 .map(|(pid, time)| BusyApp {
                     pid,
                     name: self.apps[&pid].clone(),
@@ -57,7 +61,7 @@ impl ProcessSample {
         )
     }
 
-    /// The three regular apps using the most memory, counting their helpers.
+    /// The regular apps using the most memory, counting their helpers.
     pub(super) fn largest(&self) -> Vec<MemoryApp> {
         let mut app_bytes = HashMap::<Pid, u64>::new();
         for (&pid, process) in &self.processes {
@@ -73,7 +77,7 @@ impl ProcessSample {
         ranked.sort_unstable_by_key(|&(pid, bytes)| (Reverse(bytes), pid));
         ranked
             .into_iter()
-            .take(3)
+            .take(TOP_APPS)
             .map(|(pid, bytes)| MemoryApp {
                 pid,
                 name: self.apps[&pid].clone(),
@@ -160,9 +164,12 @@ mod tests {
             result
                 .iter()
                 .map(|app| (app.name.as_str(), app.cpu_tenths))
+                .take(3)
                 .collect::<Vec<_>>(),
             [("Editor", 90), ("Browser", 90), ("Terminal", 30)]
         );
+        // Low users follow, up to the list's length.
+        assert!(result.len() <= TOP_APPS);
         assert!(after.busiest(&before, 0).is_none());
     }
 

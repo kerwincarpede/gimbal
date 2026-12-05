@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyPlan, assess, bind, chordId, chordsFor, clearAll, commandPrefix, describe as describeBinding, digitsOutOfOrder,
+  applyPlan, assess, bind, chordId, chordsFor, clearAll, commandPrefix, defaultToggleActive, describe as describeBinding, digitsOutOfOrder,
   parseDesk, refusedChords, renumber, reservedBy, setWrap, shortChord, suggestions, unbind, wrapState, windowCells, type KeyCell,
 } from "./keyBindings";
 import type { TilingSettings } from "./tiling";
@@ -177,6 +177,26 @@ describe("window keys", () => {
       cell: { kind: "window", command: "toggle-display-awake" }, chord: "Alt+C", skipped: "Already runs a command.",
     });
     expect(applyPlan(settings, plan, true).shortcuts?.direct?.["Alt+C"]).toEqual({ run: "open -a Calendar" });
+  });
+
+  it("knows when the built-in Alt+Backquote key shows or hides Nimble", () => {
+    expect(defaultToggleActive(keys({}), "macos")).toBe(true);
+    expect(defaultToggleActive(null, "macos")).toBe(true);
+    expect(defaultToggleActive(keys({}), "linux")).toBe(false);
+    expect(defaultToggleActive(keys({ "Alt+N": "toggle-nimble" }), "macos")).toBe(false);
+    expect(defaultToggleActive(keys({ "Option+`": "next" }), "macos")).toBe(false);
+    expect(describeBinding("toggle-nimble")).toBe("shows or hides Nimble");
+    expect(suggestions(keys({}), [], [], "macos", "window").some((step) => step.cell.kind === "window" && step.cell.command === "toggle-nimble")).toBe(false);
+  });
+
+  it("warns before another key takes the built-in Nimble key", () => {
+    const toggle: KeyCell = { kind: "window", command: "toggle-nimble" };
+    const next: KeyCell = { kind: "window", command: "next" };
+    expect(assess(keys({}), next, "Alt+Backquote", [], "macos")).toEqual({ kind: "clash", chord: "Alt+Backquote", does: "shows or hides Nimble" });
+    expect(assess(keys({}), next, "Alt+Backquote", [], "linux")).toEqual({ kind: "ok" });
+    expect(assess(keys({}), toggle, "Alt+Backquote", [], "macos")).toEqual({ kind: "ok" });
+    expect(assess(keys({ "Alt+N": "toggle-nimble" }), next, "Alt+Backquote", [], "macos")).toEqual({ kind: "ok" });
+    expect(bind(keys({}), next, "Alt+Backquote").shortcuts?.direct).toEqual({ "Alt+Backquote": "next" });
   });
 
   it("suggests Alt+B for bar-focus and keeps a key the user already bound", () => {

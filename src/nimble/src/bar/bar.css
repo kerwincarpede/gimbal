@@ -11,9 +11,19 @@
   align-items: stretch;
   height: var(--bar-height);
   color: var(--bar-ink);
-  font: 500 13px/1 var(--bar-ui);
-  font-variant-numeric: tabular-nums;
+  font: var(--bar-weight, 500) var(--bar-size, 13px)/1 var(--bar-ui);
+  font-variant-numeric: var(--bar-nums, tabular-nums);
+  letter-spacing: var(--bar-tracking, 0);
   user-select: none;
+}
+
+/* Nothing in the bar or its panels selects as text, and the pointer stays an
+   arrow over readings, as in the macOS menu bar. Zero specificity, so any
+   control's own cursor still wins. */
+:where(.workspace-bar, .workspace-bar *) {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
 }
 
 .bar-full {
@@ -44,34 +54,218 @@
   translate: var(--bar-camera-offset) 0;
 }
 
-.bar-wings :is(.bar-leading, .bar-centre, .bar-trailing) {
-  background: var(--bar-bg);
-  border-radius: 0 0 var(--bar-radius) var(--bar-radius);
+/* Capsules: readings float in capsules from the active preset, beside a
+   black notch extension, or a notch tab on a display without a camera. */
+.bar-capsules { align-items: start; }
+
+.bar-capsules :is(.bar-leading, .bar-trailing) {
+  gap: var(--cap-gap, 6px);
+  padding-inline: 0;
 }
 
-/* The wings flare out at the top edge, then round in at the bottom. */
-.bar-wings :is(.bar-centre, .bar-trailing)::before,
-.bar-wings :is(.bar-centre, .bar-leading)::after {
+/* The first capsule lines up with the tiled windows' left edge. On the right
+   the capsules keep at least the preset's distance, clear of the dot macOS
+   draws in that corner while recording. */
+.bar-capsules .bar-leading { margin-inline-start: var(--cap-side-start, var(--cap-edge, 8px)); }
+.bar-capsules .bar-trailing { margin-inline-end: max(var(--cap-side-end, 0px), var(--cap-edge, 8px)); }
+
+/* Beside the notch: the capsules gather at the Workspaces instead of the
+   display's edges. The middle column keeps the camera's width even when the
+   Workspaces sit elsewhere, so no capsule goes under it. */
+.bar-capsules[data-cap-align="notch"] { grid-template-columns: 1fr minmax(var(--bar-camera-width, 0px), auto) 1fr; }
+.bar-capsules[data-cap-align="notch"] .bar-leading { justify-self: end; margin-inline: 0 var(--cap-gap, 6px); }
+.bar-capsules[data-cap-align="notch"] .bar-trailing-track { justify-content: start; }
+.bar-capsules[data-cap-align="notch"] .bar-trailing { margin-inline: var(--cap-gap, 6px) 0; }
+
+.bar-cap {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--cap-h, 32px);
+  margin-block-start: var(--cap-inset, 4px);
+  padding-inline: var(--cap-pad, 3px);
+  gap: var(--cap-item-gap, 3px);
+  border-radius: var(--cap-r, 10px);
+  background: var(--bar-bg);
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / calc(var(--glass-edge, 0.22) * 0.45));
+}
+
+.bar-cap:empty { display: none; }
+
+/* Panels follow the theme: see panels/panels.css. */
+
+/* A panel floats 6 points under the capsules, as detail_frame in macos.rs expects. */
+.bar-capsules .bar-panel { inset-block-start: calc(var(--cap-inset, 4px) + var(--cap-h, 32px) + var(--panel-gap)); }
+
+/* A rail is a column of capsules. */
+.bar-rail .bar-cap {
+  flex-direction: column;
+  width: calc(var(--cap-h, 32px) + 8px);
+  height: auto;
+  margin-block-start: 0;
+  padding-block: var(--cap-pad, 3px);
+  padding-inline: 0;
+  border-radius: min(var(--cap-r, 10px), calc((var(--cap-h, 32px) + 8px) / 2));
+}
+
+/* Tabs hang from the top edge like the notch extension. */
+.bar-cap.bar-tab {
+  height: calc(var(--cap-inset, 4px) + var(--cap-h, 32px));
+  margin-block-start: 0;
+  border-radius: 0 0 var(--cap-r, 10px) var(--cap-r, 10px);
+  box-shadow: none;
+}
+
+/* Glass: native glass (bar/glass.rs) sits behind each capsule, the sleeve
+   and the panel; CSS adds the tint, rim, edge, highlight and shadow. Text is
+   light, dark, or follows the macOS appearance under Auto. */
+.workspace-bar[data-bar-theme="glass"] { --glass-rgb: 18 20 24; }
+
+.workspace-bar[data-bar-theme="glass"][data-ink="dark"] {
+  --bar-ink: #0e1014;
+  --bar-ink-muted: rgb(14 16 20 / 60%);
+  --glass-rgb: 255 255 255;
+}
+
+@media (prefers-color-scheme: light) {
+  .workspace-bar[data-bar-theme="glass"][data-ink="auto"] {
+    --bar-ink: #0e1014;
+    --bar-ink-muted: rgb(14 16 20 / 60%);
+    --glass-rgb: 255 255 255;
+  }
+}
+
+.bar-capsules[data-bar-theme="glass"] .bar-cap,
+.bar-rail[data-bar-theme="glass"] .bar-cap {
+  background: linear-gradient(180deg, rgb(var(--glass-rgb) / calc(var(--glass-tint, 0.2) * .82)), rgb(var(--glass-rgb) / var(--glass-tint, 0.2)));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * .6)),
+    inset 0 -.5px 0 rgb(255 255 255 / calc(var(--glass-rim, 0.55) * .22)),
+    0 0 0 .5px rgb(255 255 255 / var(--glass-edge, 0.22)),
+    0 10px 24px -10px rgb(0 0 0 / calc(var(--glass-shadow, 0.7) * .6)),
+    0 1px 2px rgb(0 0 0 / calc(var(--glass-shadow, 0.7) * .22));
+}
+
+.workspace-bar[data-bar-theme="glass"] .bar-cap::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgb(255 255 255 / calc(var(--glass-spec, 0.5) * .2)) 0%, transparent 52%);
+  content: "";
+}
+
+.bar-capsules[data-bar-theme="glass"] .bar-cap.bar-tab { box-shadow: none; }
+
+/* The notch extension hangs from the top edge, flares out, then rounds in. */
+.bar-capsules .bar-centre {
+  align-self: start;
+  box-sizing: border-box;
+  height: var(--sleeve-height, var(--bar-height));
+  padding-inline: var(--sleeve-pad, 7px);
+  border-radius: 0 0 var(--sleeve-r, 12px) var(--sleeve-r, 12px);
+  background: #000;
+}
+
+.bar-capsules .bar-centre.bar-split {
+  grid-template-columns: minmax(0, 1fr) calc(var(--bar-camera-width) + 2 * var(--cam-pad, 8px)) minmax(0, 1fr);
+}
+
+.bar-capsules .bar-centre::before,
+.bar-capsules .bar-centre::after {
   position: absolute;
   top: 0;
-  width: var(--bar-radius);
-  height: var(--bar-radius);
+  width: var(--sleeve-flare, 10px);
+  height: var(--sleeve-flare, 10px);
   pointer-events: none;
   content: "";
 }
 
-.bar-wings :is(.bar-centre, .bar-trailing)::before {
+.bar-capsules .bar-centre::before {
   right: 100%;
-  background: radial-gradient(circle at bottom left, transparent 69%, var(--bar-bg) 72%);
+  background: radial-gradient(circle at bottom left, transparent 69%, #000 72%);
 }
 
-.bar-wings :is(.bar-centre, .bar-leading)::after {
+.bar-capsules .bar-centre::after {
   left: 100%;
-  background: radial-gradient(circle at bottom right, transparent 69%, var(--bar-bg) 72%);
+  background: radial-gradient(circle at bottom right, transparent 69%, #000 72%);
 }
 
-.bar-wings .bar-leading { border-bottom-left-radius: 0; }
-.bar-wings .bar-trailing { border-bottom-right-radius: 0; }
+.bar-capsules[data-sleeve="glass"] .bar-centre {
+  background: rgb(var(--glass-rgb, 18 20 24) / var(--glass-tint, 0.2));
+}
+
+/* Split: two glass capsules beside the camera instead of one sleeve. */
+.bar-capsules[data-sleeve="split"] .bar-centre { background: none; }
+.bar-capsules[data-sleeve="split"] .bar-centre.bar-split .bar-workspace-row {
+  height: var(--cap-h, 32px);
+  margin-block-start: var(--cap-inset, 4px);
+  padding-inline: var(--cap-pad, 3px);
+  border-radius: var(--cap-r, 10px);
+  background: rgb(var(--glass-rgb, 18 20 24) / var(--glass-tint, 0.2));
+}
+
+.bar-capsules[data-sleeve="glass"] .bar-centre::before,
+.bar-capsules[data-sleeve="glass"] .bar-centre::after,
+.bar-capsules[data-sleeve="split"] .bar-centre::before,
+.bar-capsules[data-sleeve="split"] .bar-centre::after { content: none; }
+
+.bar-capsules .bar-workspace {
+  min-width: var(--slot-w, 26px);
+  height: var(--slot-h, 22px);
+  border-radius: var(--slot-r, 6px);
+}
+
+/* Other current-Workspace markers than the default pill. */
+.bar-capsules[data-marker="ring"] .bar-slot[aria-current] {
+  background: transparent;
+  color: var(--bar-ink);
+}
+
+.bar-capsules[data-marker="bar"] .bar-slot[aria-current],
+.bar-capsules[data-marker="dot"] .bar-slot[aria-current] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--bar-ink);
+}
+
+.bar-capsules[data-marker="bar"] .bar-slot[aria-current]::after,
+.bar-capsules[data-marker="dot"] .bar-slot[aria-current]::after {
+  position: absolute;
+  bottom: 1px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--bar-ink);
+  content: "";
+}
+
+.bar-capsules[data-marker="dot"] .bar-slot[aria-current]::after {
+  left: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+
+/* Hairlines between readings. */
+/* The hairline sits in the gap between readings, so each reading keeps all
+   four rounded corners when it is hovered or open. */
+.bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + * { position: relative; }
+
+.bar-capsules[data-dividers] .bar-cap:not(.bar-workspaces-capsule) > * + *::before {
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: calc(var(--cap-item-gap, 3px) / -2 - 0.25px);
+  width: 0.5px;
+  background: rgb(255 255 255 / 0.14);
+  content: "";
+  pointer-events: none;
+}
 
 .bar-centre.bar-split {
   display: grid;
@@ -85,7 +279,7 @@
 }
 
 .bar-split .bar-workspace-row:first-child { justify-content: flex-end; }
-.bar-split .bar-workspace-row:last-child { grid-column: 3; }
+.bar-split .bar-workspace-row:nth-child(2) { grid-column: 3; }
 
 .bar-slot {
   position: relative;
@@ -107,6 +301,9 @@
 }
 
 .bar-slot[data-occupied] { color: var(--bar-ink); }
+
+/* Readings use full ink in every theme. */
+.workspace-bar :is(.bar-device-widget, .bar-system-reading, .bar-ai-reading) { color: var(--bar-ink); }
 
 .bar-slot[data-occupied]::after {
   position: absolute;
@@ -147,6 +344,12 @@
 
 
 .workspace-bar[data-hover] .bar-slot:hover { background: var(--surface); }
+/* Inside a capsule, a hovered or open reading takes a light tint of the
+   capsule's own ink, never the app's dark surface. */
+.workspace-bar[data-hover] .bar-cap .bar-slot:not([aria-current]):hover,
+.bar-cap .bar-slot[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--bar-ink) 12%, transparent);
+}
 .workspace-bar[data-hover] .bar-slot[aria-current]:hover { background: #fff; color: #000; }
 .workspace-bar[data-keyboard] .bar-slot[aria-current]:focus { outline-color: var(--accent); }
 
@@ -249,6 +452,24 @@
 .bar-rail-middle { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .bar-rail .bar-slot { width: 36px; min-width: 0; padding-inline: 0; }
 .bar-rail .bar-status { font-size: 11px; }
+
+/* Capsule columns float on a clear rail; the Workspaces keep a black column. */
+.bar-rail:has(.bar-cap) {
+  border: 0;
+  background: none;
+}
+
+.bar-rail:has(.bar-cap) :is(.bar-rail-top, .bar-rail-bottom) { gap: var(--cap-gap, 6px); }
+.bar-rail:has(.bar-cap) .bar-rail-middle { border-radius: var(--cap-r, 10px); background: var(--bar-bg); }
+.bar-rail:has(.bar-cap) .bar-divider { display: none; }
+
+/* Rail sits: centred on the display, or just under the camera row. */
+.bar-rail[data-rail-align]:has(.bar-cap) .bar-rail-middle { flex: 0 1 auto; }
+.bar-rail[data-rail-align="centre"]:has(.bar-cap) { justify-content: center; }
+.bar-rail[data-rail-align="top"]:has(.bar-cap) {
+  justify-content: flex-start;
+  padding-block-start: calc(var(--notch-height, 0px) + var(--cap-gap, 6px));
+}
 
 .bar-divider {
   width: 24px;

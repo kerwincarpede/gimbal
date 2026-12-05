@@ -111,17 +111,26 @@ pub(super) fn battery_health() -> Option<BatteryHealth> {
         Some((text("BatteryHealth"), text("BatteryHealthCondition")))
     })?;
     let smart = smart_battery();
-    let number = |key: &str| {
-        smart
-            .as_ref()?
+    // Newer macOS moves the capacities into a nested `BatteryData` dictionary.
+    let nested = smart
+        .as_ref()
+        .and_then(|smart| smart.find(CFString::new("BatteryData")))
+        .and_then(|value| value.downcast::<CFDictionary>())
+        .map(|untyped| {
+            // SAFETY: The registry's dictionaries are keyed by strings and hold CF objects.
+            unsafe {
+                CFDictionary::<CFString, CFType>::wrap_under_get_rule(untyped.as_concrete_TypeRef())
+            }
+        });
+    let read = |dictionary: Option<&CFDictionary<CFString, CFType>>, key: &str| {
+        dictionary?
             .find(CFString::new(key))
             .and_then(|value| value.downcast::<CFNumber>())?
             .to_i64()
     };
-    BatteryHealth::from_readings(
-        number("CycleCount"),
-        number("NominalChargeCapacity").or_else(|| number("AppleRawMaxCapacity")),
-        number("DesignCapacity"),
+    BatteryHealth::from_registry(
+        |key| read(smart.as_ref(), key),
+        |key| read(nested.as_ref(), key),
         health.as_deref(),
         health_condition.as_deref(),
     )

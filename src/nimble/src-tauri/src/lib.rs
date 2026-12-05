@@ -7,6 +7,7 @@ mod bar;
 pub mod dropzone;
 pub mod highlight;
 pub mod leader;
+pub mod main_window;
 pub mod manager;
 pub mod runtime;
 pub mod tiling;
@@ -87,6 +88,7 @@ pub fn run() {
             bar::settings::bar_settings,
             bar::bar_state,
             bar::bar_wing_update,
+            bar::glass::bar_glass_update,
             bar::system::system_reading,
             bar::system::open_activity_monitor,
             bar::ai_usage::ai_usage,
@@ -98,10 +100,13 @@ pub fn run() {
             bar::device::audio_outputs,
             bar::device::set_audio_output,
             bar::device::battery_health,
+            bar::device::battery_history,
             bar::panels::bar_panel_open,
             bar::panels::bar_panel_close,
+            bar::panels::bar_panel_fit,
             bar::bar_close,
             bar::bar_release,
+            bar::bar_focus_pass,
             bar::bar_open_workspaces,
             bar::bar_open_page,
             appearance::text_scale,

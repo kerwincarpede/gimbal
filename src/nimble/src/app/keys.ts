@@ -45,6 +45,7 @@ export function keyName(code: string, platform: Platform): string {
   if (code === "Equal") return "=";
   if (code === "BracketLeft") return "[";
   if (code === "BracketRight") return "]";
+  if (code === "Backquote") return "`";
   return code;
 }
 

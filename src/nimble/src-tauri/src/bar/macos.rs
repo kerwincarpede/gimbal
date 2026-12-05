@@ -40,6 +40,10 @@ use super::{Display, Snapshot, Workspaces, ai_usage, device, front_app, settings
 
 const STATE_CHANGED: &str = "bar://state-changed";
 const WING_FOLD: &str = "bar://wing-fold";
+/// Tells a parked bar's page to unmount, so a hidden webview does no work.
+const PARKED: &str = "bar://parked";
+/// Tells the page whose panel opened on hover that the pointer left its window.
+const POINTER_LEFT: &str = "bar://pointer-left";
 static WING_PRESENTATION: AtomicU64 = AtomicU64::new(0);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 /// Only a user opening a detail or invoking `bar-focus` takes the keyboard.
@@ -127,7 +131,10 @@ impl Registry {
         Snapshot {
             revision: self.revision,
             display: display.clone(),
-            workspaces: self.workspaces.clone(),
+            workspaces: super::DisplayWorkspaces {
+                managing: self.workspaces.managing,
+                rows: super::rows_for_display(&self.workspaces.rows, &display.id, display.primary),
+            },
             front_app: self.front_app.clone(),
             panel: self.details.get(label).cloned(),
             wing: self.panels.get(label).and_then(|panel| panel.wing),
@@ -200,6 +207,8 @@ impl Registry {
 struct Desktop {
     enabled: bool,
     settings: BarSettings,
+    /// Whether AI usage has providers, so displays that never chose show its widget.
+    ai_configured: bool,
     asleep: bool,
     closed: BTreeSet<String>,
     panels: BTreeMap<String, Panel>,
@@ -220,6 +229,11 @@ struct Panel {
     appearance: Option<u64>,
     fold: Fold,
     shown: bool,
+    /// Transparent room under the capsule row, where clicks pass through.
+    shadow_room: f64,
+    /// The window's class before it became a bar panel, so a window that is
+    /// no longer needed can be turned back and destroyed safely.
+    original_class: Option<&'static objc2::runtime::AnyClass>,
 }
 
 thread_local! {
@@ -239,6 +253,14 @@ thread_local! {
     static MENU_BAR_HIDES: Cell<bool> = const { Cell::new(false) };
     /// The pointer monitors that move a bar under a revealed menu bar.
     static POINTER: RefCell<Option<Pointer>> = const { RefCell::new(None) };
+    /// Each panel's last measured height, so it opens at that size instead
+    /// of opening tall and resizing once its page has drawn.
+    static FITTED: RefCell<BTreeMap<PanelId, f64>> = const { RefCell::new(BTreeMap::new()) };
+    /// The bar whose panel opened on hover, and whether the pointer was last
+    /// inside its window. Its page closes the panel when the pointer leaves.
+    static HOVER: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
+    /// Whether the bars need the pointer watched without a hover panel.
+    static POINTER_WANTED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Above the macOS menu bar's window, which macOS 27 keeps over the top of the
@@ -633,13 +655,17 @@ fn apply(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let saved = settings::load(&app);
+        let ai_configured = ai_usage::configured(&app);
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if handle.state::<State>().request.load(Ordering::Relaxed) != revision {
                 return;
             }
             let changed = DESKTOP.with_borrow_mut(|desktop| {
-                if desktop.enabled == saved.enabled && desktop.settings == saved {
+                if desktop.enabled == saved.enabled
+                    && desktop.settings == saved
+                    && desktop.ai_configured == ai_configured
+                {
                     return false;
                 }
                 if desktop.enabled != saved.enabled {
@@ -647,6 +673,7 @@ fn apply(app: &AppHandle) {
                 }
                 desktop.enabled = saved.enabled;
                 desktop.settings = saved;
+                desktop.ai_configured = ai_configured;
                 true
             });
             if changed && let Some(mtm) = MainThreadMarker::new() {
@@ -660,6 +687,20 @@ fn label(id: &str) -> String {
     format!("bar-{id}")
 }
 
+/// The label of the notch tab that holds a rail's Workspaces.
+fn tab_label(id: &str) -> String {
+    format!("bar-{id}-tab")
+}
+
+/// The window label for a bar or a rail's notch tab.
+fn label_for(display: &Display) -> String {
+    if display.layout == Layout::NotchTab.name() {
+        tab_label(&display.id)
+    } else {
+        label(&display.id)
+    }
+}
+
 struct Screen {
     display: Display,
     name: String,
@@ -671,15 +712,17 @@ struct Screen {
     full_screen: bool,
 }
 
-fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
+fn screens(mtm: MainThreadMarker, saved: &BarSettings, ai_configured: bool) -> Vec<Screen> {
     let screens = NSScreen::screens(mtm);
     let Some(primary) = screens.firstObject() else {
         return Vec::new();
     };
     let desktop_top = primary.frame().size.height;
-    screens
+    let preset = saved.active_preset();
+    let mut all: Vec<Screen> = screens
         .iter()
-        .filter_map(|screen| {
+        .enumerate()
+        .filter_map(|(index, screen)| {
             let id = crate::workspace::display_uuid(crate::workspace::screen_number(&screen)?)?;
             let full = screen.frame();
             let visible = screen.visibleFrame();
@@ -699,13 +742,15 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 (0.0, 0.0)
             };
             let choice = saved.displays.get(&id).cloned().unwrap_or_default();
-            let layout = Layout::resolve(&choice.layout, notch_height > 0.0);
-            let Geometry { frame, reservation } = layout::geometry(
+            let id_for_sides = id.clone();
+            let layout = Layout::resolve(&choice.layout);
+            let Geometry { frame, reservation } = layout::geometry_with_row(
                 layout,
                 to_frame(full),
                 to_frame(visible),
                 notch_height,
                 desktop_top,
+                preset.capsule_row(notch_height > 0.0).ceil(),
             );
             let wing_limit = (layout == Layout::CentreWing)
                 .then(|| layout::centre_wing_limit(frame, to_frame(visible), notch_offset));
@@ -719,7 +764,10 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 layout: layout.name(),
                 wing_limit: wing_limit.map(|limit| limit.width),
                 narrow: layout::is_narrow(full.size.width),
-                widgets: choice.widgets,
+                widgets: settings::with_ai_default(choice.widgets, ai_configured),
+                preset: preset.clone(),
+                primary: index == 0,
+                window_sides: super::window_sides(&id_for_sides, full.origin.x, full.size.width),
             };
             let name = screen.localizedName().to_string();
             Some(Screen {
@@ -733,7 +781,43 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
                 full_screen,
             })
         })
-        .collect()
+        .collect();
+    // A rail keeps its Workspaces at the notch, in a small window of their own,
+    // unless that display's Workspaces widget is off.
+    let tabs: Vec<Screen> = all
+        .iter()
+        .filter(|screen| {
+            Layout::parse(screen.display.layout).is_some_and(Layout::is_rail)
+                && super::shows_workspaces(&screen.display.widgets)
+        })
+        .map(|screen| {
+            let notch_height = screen.display.notch_height;
+            let Geometry { frame, reservation } = layout::geometry_with_row(
+                Layout::NotchTab,
+                to_frame(screen.full),
+                to_frame(screen.visible),
+                notch_height,
+                desktop_top,
+                preset.capsule_row(notch_height > 0.0).ceil(),
+            );
+            Screen {
+                display: Display {
+                    layout: Layout::NotchTab.name(),
+                    wing_limit: None,
+                    ..screen.display.clone()
+                },
+                name: screen.name.clone(),
+                full: screen.full,
+                frame: to_rect(frame),
+                visible: screen.visible,
+                wing_limit: None,
+                reservation,
+                full_screen: screen.full_screen,
+            }
+        })
+        .collect();
+    all.extend(tabs);
+    all
 }
 
 /// Each connected display's id, name and whether it has a camera notch.
@@ -741,8 +825,9 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sent = app.run_on_main_thread(move || {
         if let Some(mtm) = MainThreadMarker::new() {
-            let found = screens(mtm, &BarSettings::default())
+            let found = screens(mtm, &BarSettings::default(), false)
                 .into_iter()
+                .filter(|screen| screen.display.layout != Layout::NotchTab.name())
                 .map(|screen| {
                     (
                         screen.display.id,
@@ -762,14 +847,25 @@ pub(super) fn connected(app: &AppHandle) -> Vec<(String, String, bool)> {
         .unwrap_or_default()
 }
 
+/// Lays the bars out again with the current settings, from any thread.
+pub(super) fn redraw(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            reconcile(&handle, mtm);
+        }
+    });
+}
+
 fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
     // Move the map out before calling AppKit or Tauri. Both can deliver
     // window events synchronously while a panel is shown or destroyed.
-    let (enabled, saved, asleep, closed, mut previous, mut parked) =
-        DESKTOP.with_borrow_mut(|desktop| {
+    let (enabled, saved, ai_configured, asleep, closed, mut previous, mut parked) = DESKTOP
+        .with_borrow_mut(|desktop| {
             (
                 desktop.enabled,
                 desktop.settings.clone(),
+                desktop.ai_configured,
                 desktop.asleep,
                 desktop.closed.clone(),
                 std::mem::take(&mut desktop.panels),
@@ -789,9 +885,9 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             reservation,
             full_screen,
             ..
-        } in screens(mtm, &saved)
+        } in screens(mtm, &saved, ai_configured)
         {
-            let label = label(&display.id);
+            let label = label_for(&display);
             if closed.contains(&label) {
                 continue;
             }
@@ -850,6 +946,11 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             panel.closed_frame = Some(fitted);
             panel.visible_frame = Some(visible);
             panel.wing_limit = wing_limit;
+            panel.shadow_room = if panel_state.display.layout == Layout::Capsules.name() {
+                layout::SHADOW_BELOW
+            } else {
+                0.0
+            };
             if shown {
                 let target = if !changed && !geometry_changed {
                     panel.frame.unwrap_or(fitted)
@@ -860,7 +961,8 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             } else {
                 hide(app, &mut panel, !asleep);
             }
-            if shown {
+            // One entry per display: its notch tab steps aside with its bar.
+            if shown && display_label_is_bar(&label) {
                 displays.push((label.clone(), to_frame(full)));
             }
             panel_state.notify_after_reconcile(
@@ -887,6 +989,15 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         remove_panel_state(app, &label);
         // A disconnected display has nowhere to draw the fold.
         hide(app, &mut panel, !enabled);
+        // Tao never destroys the window, so its page stops rendering until
+        // the next state it receives brings it back.
+        let _ = app.emit_to(&label, PARKED, ());
+        // A rail's notch tab exists only while the rail shows it. Once it is
+        // not wanted its window is destroyed, so its webview process exits.
+        if label.ends_with("-tab") && destroy_panel(&panel) {
+            LABELS.with_borrow_mut(|labels| labels.forget(&label));
+            continue;
+        }
         parked.insert(label, panel);
     }
     DESKTOP.with_borrow_mut(|desktop| {
@@ -894,7 +1005,14 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         desktop.parked = parked;
     });
     MENU_BAR_HIDES.set(settings::menu_bar_auto_hide());
-    watch_pointer(MENU_BAR_HIDES.get() && !displays.is_empty());
+    let shadow_rooms = DESKTOP.with_borrow(|desktop| {
+        desktop
+            .panels
+            .values()
+            .any(|panel| panel.shadow_room > 0.0 && panel.shown)
+    });
+    POINTER_WANTED.set((MENU_BAR_HIDES.get() && !displays.is_empty()) || shadow_rooms);
+    refresh_pointer_watch();
     DISPLAYS.replace(displays);
     set_levels();
     update_reservations(app);
@@ -914,6 +1032,11 @@ fn to_frame(rect: NSRect) -> Frame {
         width: rect.size.width,
         height: rect.size.height,
     }
+}
+
+/// Watches the pointer while the bars need it or a panel opened on hover.
+fn refresh_pointer_watch() {
+    watch_pointer(POINTER_WANTED.get() || HOVER.with_borrow(Option::is_some));
 }
 
 /// Starts or stops the pointer monitors that let a revealed menu bar show.
@@ -953,6 +1076,11 @@ fn watch_pointer(watch: bool) {
 /// pointer reveals it, and back above once it leaves.
 fn pointer_moved() {
     let location = NSEvent::mouseLocation();
+    pass_clicks_through_shadow_room((location.x, location.y));
+    watch_hover_panel((location.x, location.y));
+    if !MENU_BAR_HIDES.get() {
+        return;
+    }
     let Some(next) = DISPLAYS.with(|displays| {
         let displays = displays.try_borrow().ok()?;
         let current = ASIDE.with_borrow(Clone::clone);
@@ -968,8 +1096,175 @@ fn pointer_moved() {
     }) else {
         return;
     };
+    // A bar comes back above only once macOS has hidden its menu bar, so the
+    // two never show at once while the menu bar slides away.
+    if let Some(current) = ASIDE.with_borrow(Clone::clone)
+        && next.as_deref() != Some(current.as_str())
+        && menu_bar_still_showing(&current)
+    {
+        recheck_aside();
+        return;
+    }
     ASIDE.replace(next);
     set_levels();
+}
+
+/// Whether macOS still shows the menu bar on the display of the bar `label`.
+fn menu_bar_still_showing(label: &str) -> bool {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use core_graphics::display::CGDisplay;
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowBounds, kCGWindowLayer,
+        kCGWindowListOptionOnScreenOnly, kCGWindowOwnerName,
+    };
+    let Some(display) = DISPLAYS.with(|displays| {
+        displays
+            .try_borrow()
+            .ok()?
+            .iter()
+            .find(|(owner, _)| owner == label)
+            .map(|(_, frame)| *frame)
+    }) else {
+        return false;
+    };
+    let Some(list) = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) else {
+        return false;
+    };
+    // SAFETY: The window-list keys are constant CF strings.
+    let (owner_key, layer_key, bounds_key) = unsafe {
+        (
+            CFString::wrap_under_get_rule(kCGWindowOwnerName),
+            CFString::wrap_under_get_rule(kCGWindowLayer),
+            CFString::wrap_under_get_rule(kCGWindowBounds),
+        )
+    };
+    let number = |dictionary: &CFDictionary<CFString, CFType>, key: &str| {
+        dictionary
+            .find(CFString::new(key))
+            .and_then(|value| value.downcast::<CFNumber>())
+            .and_then(|value| value.to_f64())
+    };
+    let mut menu_bars = Vec::new();
+    for item in list.get_all_values() {
+        if item.is_null() {
+            continue;
+        }
+        // SAFETY: Each item of the window list is a live CFDictionary.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(item.cast()) };
+        // The menu bar is the Window Server's window at the main menu level.
+        let owner = info
+            .find(&owner_key)
+            .and_then(|value| value.downcast::<CFString>())
+            .map(|value| value.to_string());
+        let layer = info
+            .find(&layer_key)
+            .and_then(|value| value.downcast::<CFNumber>())
+            .and_then(|value| value.to_i64());
+        if owner.as_deref() != Some("Window Server") || layer != Some(24) {
+            continue;
+        }
+        let Some(bounds) = info
+            .find(&bounds_key)
+            .and_then(|value| value.downcast::<CFDictionary>())
+        else {
+            continue;
+        };
+        // SAFETY: The bounds dictionary maps CF strings to CF numbers.
+        let bounds: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
+        if let (Some(x), Some(y), Some(width), Some(height)) = (
+            number(&bounds, "X"),
+            number(&bounds, "Y"),
+            number(&bounds, "Width"),
+            number(&bounds, "Height"),
+        ) {
+            menu_bars.push(Frame {
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+    }
+    edge::menu_bar_showing(&menu_bars, display, CGDisplay::main().bounds().size.height)
+}
+
+/// Looks at the pointer and the menu bar again shortly, while a bar waits for
+/// the menu bar to hide. One check is queued at a time.
+fn recheck_aside() {
+    static QUEUED: AtomicBool = AtomicBool::new(false);
+    if QUEUED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(app) = APP.get().cloned() else {
+        QUEUED.store(false, Ordering::Relaxed);
+        return;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let _ = app.run_on_main_thread(|| {
+            QUEUED.store(false, Ordering::Relaxed);
+            pointer_moved();
+        });
+    });
+}
+
+/// Tells the page of a panel opened on hover once the pointer leaves its
+/// window. WebKit can miss that in a window that is not key.
+fn watch_hover_panel(pointer: (f64, f64)) {
+    let Some((label, was_inside)) = HOVER.with(|hover| hover.try_borrow().ok()?.clone()) else {
+        return;
+    };
+    let frame = DESKTOP.with(|desktop| {
+        let desktop = desktop.try_borrow().ok()?;
+        Some(native(&desktop.panels.get(&label)?.window)?.frame())
+    });
+    let Some(frame) = frame else {
+        return;
+    };
+    let inside = layout::contains(to_frame(frame), pointer);
+    if inside == was_inside {
+        return;
+    }
+    HOVER.with(|hover| {
+        if let Ok(mut hover) = hover.try_borrow_mut()
+            && let Some((_, last)) = hover.as_mut()
+        {
+            *last = inside;
+        }
+    });
+    if !inside && let Some(app) = APP.get() {
+        let _ = app.emit_to(label.as_str(), POINTER_LEFT, ());
+    }
+}
+
+/// Lets clicks in the transparent shadow room under a capsule row reach the
+/// windows beneath. The room is only passthrough while the bar is closed at
+/// its resting frame; an open panel owns the whole window.
+fn pass_clicks_through_shadow_room(pointer: (f64, f64)) {
+    DESKTOP.with(|desktop| {
+        let Ok(desktop) = desktop.try_borrow() else {
+            return;
+        };
+        for panel in desktop.panels.values() {
+            if panel.shadow_room <= 0.0 || !panel.shown || panel.fold.pending() {
+                continue;
+            }
+            let (Some(window), Some(closed)) = (native(&panel.window), panel.closed_frame) else {
+                continue;
+            };
+            let resting = window.frame() == closed;
+            let pass =
+                resting && layout::in_shadow_room(to_frame(closed), panel.shadow_room, pointer);
+            if window.ignoresMouseEvents() != pass {
+                window.setIgnoresMouseEvents(pass);
+            }
+        }
+    });
 }
 
 /// Puts each bar above the menu bar's window, or under it while macOS shows
@@ -982,7 +1277,7 @@ fn set_levels() {
             return;
         };
         for (label, panel) in &desktop.panels {
-            let level = if above && aside.as_ref() != Some(label) {
+            let level = if above && !steps_aside(label, aside.as_deref()) {
                 ABOVE_MENU_BAR
             } else {
                 UNDER_MENU_BAR
@@ -994,6 +1289,25 @@ fn set_levels() {
             }
         }
     });
+}
+
+/// Destroys a hidden bar window so its webview process exits. Tao aborts when
+/// it tears down a window of a swapped class, so the window is turned back
+/// into its own class first. Answers whether it was destroyed; a window that
+/// cannot be turned back stays parked instead.
+fn destroy_panel(panel: &Panel) -> bool {
+    let (Some(window), Some(original)) = (native(&panel.window), panel.original_class) else {
+        return false;
+    };
+    window.orderOut(None);
+    window.setIgnoresMouseEvents(false);
+    window.setStyleMask(window.styleMask() & !NSWindowStyleMask::NonactivatingPanel);
+    let object: &AnyObject = window.as_ref();
+    // SAFETY: The window is hidden on the main thread, and `original` is the
+    // class it had before `convert` swapped it for the fieldless bar panel.
+    unsafe { objc2::ffi::object_setClass(std::ptr::from_ref(object).cast_mut(), original) };
+    let _ = panel.window.destroy();
+    true
 }
 
 fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
@@ -1010,6 +1324,10 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             .visible(false)
             .build()
             .ok()?;
+    let original_class = native(&window).map(|native| {
+        let object: &AnyObject = native.as_ref();
+        object.class()
+    });
     if let Some(native) = native(&window)
         && convert(native)
     {
@@ -1025,6 +1343,8 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             appearance: None,
             fold: Fold::default(),
             shown: false,
+            shadow_room: 0.0,
+            original_class,
         });
     }
     remove_panel_state(app, label);
@@ -1183,6 +1503,10 @@ fn update_panel(panel: &mut Panel, frame: NSRect) {
     if frame_stale(panel.frame, window.frame(), frame) {
         window.setFrame_display(frame, true);
         panel.frame = Some(frame);
+        // A new frame takes clicks again until the pointer says otherwise.
+        if panel.shadow_room > 0.0 && window.ignoresMouseEvents() {
+            window.setIgnoresMouseEvents(false);
+        }
     }
     if !panel.shown {
         window.orderFrontRegardless();
@@ -1223,17 +1547,18 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
     let target = on_main(app, move |mtm| {
         let wanted = NSScreen::mainScreen(mtm)
             .and_then(|screen| crate::workspace::screen_number(&screen))
-            .and_then(crate::workspace::display_uuid)
-            .map(|id| label(&id));
+            .and_then(crate::workspace::display_uuid);
         let target = {
             let state = handle.state::<State>();
             let registry = state.registry.lock().unwrap();
             wanted
-                .filter(|label| {
-                    registry
-                        .panels
-                        .get(label)
-                        .is_some_and(PanelState::interactive)
+                .and_then(|id| {
+                    keyboard_label(&id, |label| {
+                        registry
+                            .panels
+                            .get(label)
+                            .is_some_and(PanelState::interactive)
+                    })
                 })
                 .or_else(|| {
                     registry
@@ -1242,20 +1567,93 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
                         .find_map(|(label, panel)| panel.interactive().then(|| label.clone()))
                 })?
         };
-        DESKTOP.with_borrow(|desktop| {
-            let window = native(&desktop.panels.get(&target)?.window)?;
-            KEYABLE.store(true, Ordering::Relaxed);
-            window.makeKeyWindow();
-            // The bar keeps key status without accepting incidental focus.
-            KEYABLE.store(false, Ordering::Relaxed);
-            // Replaces the monitor of any bar that had the keyboard before.
-            start_monitor(&target);
-            Some(target)
-        })
+        take_keyboard(target)
     })?;
     let label = target.ok_or("No Workspace bar is showing.")?;
     app.emit_to(label, super::FOCUS_EVENT, ())
         .map_err(|error| error.to_string())
+}
+
+/// Makes `target` the key window and watches for the user leaving it.
+fn take_keyboard(target: String) -> Option<String> {
+    DESKTOP.with_borrow(|desktop| {
+        let window = native(&desktop.panels.get(&target)?.window)?;
+        KEYABLE.store(true, Ordering::Relaxed);
+        window.makeKeyWindow();
+        // The bar keeps key status without accepting incidental focus.
+        KEYABLE.store(false, Ordering::Relaxed);
+        // Replaces the monitor of any bar that had the keyboard before.
+        start_monitor(&target);
+        Some(target)
+    })
+}
+
+/// Moves the keyboard from a rail's notch tab to its rail, or back, when the
+/// keyboard steps past the last or first stop of `from`. Answers whether it
+/// moved; the page wraps around its own stops when it did not.
+pub(super) fn pass_keyboard(app: &AppHandle, from: &str, forward: bool) -> Result<bool, String> {
+    let Some(to) = keyboard_sibling(from) else {
+        return Ok(false);
+    };
+    let handle = app.clone();
+    let from = from.to_owned();
+    let passed = on_main(app, move |_| {
+        let holds = MONITOR.with_borrow(|monitor| {
+            monitor
+                .active
+                .as_ref()
+                .is_some_and(|(owner, _)| *owner == from)
+        });
+        let shown = handle
+            .state::<State>()
+            .registry
+            .lock()
+            .unwrap()
+            .panels
+            .get(&to)
+            .is_some_and(PanelState::interactive);
+        (holds && shown).then(|| take_keyboard(to)).flatten()
+    })?;
+    let Some(label) = passed else {
+        return Ok(false);
+    };
+    app.emit_to(label, super::FOCUS_EVENT, pass_start(forward))
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+/// Where focus lands in the window the keyboard passed to.
+fn pass_start(forward: bool) -> &'static str {
+    if forward { "first" } else { "last" }
+}
+
+/// The other window of a rail display: the rail for its notch tab, and the
+/// notch tab for a bar. Only a rail's bar has a notch tab.
+fn keyboard_sibling(label: &str) -> Option<String> {
+    if let Some(bar) = label.strip_suffix("-tab") {
+        return bar.starts_with("bar-").then(|| bar.to_owned());
+    }
+    label.starts_with("bar-").then(|| format!("{label}-tab"))
+}
+
+/// Whether a label is a display's bar rather than a rail's notch tab.
+fn display_label_is_bar(label: &str) -> bool {
+    !label.ends_with("-tab")
+}
+
+/// Whether a bar window steps under the menu bar while `aside`, the bar on
+/// the pointer's display, does: that bar and its rail's notch tab.
+fn steps_aside(label: &str, aside: Option<&str>) -> bool {
+    aside.is_some_and(|aside| label == aside || label.strip_suffix("-tab") == Some(aside))
+}
+
+/// The bar that takes the keyboard on a display: a rail's notch tab, which
+/// holds its Workspaces, or else the display's bar. Tab moves on from the
+/// notch tab to the rail's readings through `pass_keyboard`.
+fn keyboard_label(id: &str, interactive: impl Fn(&str) -> bool) -> Option<String> {
+    [tab_label(id), label(id)]
+        .into_iter()
+        .find(|label| interactive(label))
 }
 
 /// Takes the keyboard back from the bar so the app in front has it again.
@@ -1296,13 +1694,18 @@ pub(crate) fn open_sessions(app: &AppHandle, id: PanelId) -> Vec<(String, u64)> 
     state.registry.lock().unwrap().details.sessions(id)
 }
 
-pub(super) fn open_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+pub(super) fn open_detail(
+    app: &AppHandle,
+    label: &str,
+    id: PanelId,
+    hover: bool,
+) -> Result<(), String> {
     let handle = app.clone();
     let label = label.to_owned();
-    on_main(app, move |_| show_detail(&handle, &label, id))?
+    on_main(app, move |_| show_detail(&handle, &label, id, hover))?
 }
 
-fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> {
+fn show_detail(app: &AppHandle, label: &str, id: PanelId, hover: bool) -> Result<(), String> {
     let state = app.state::<State>();
     let (layout, session, row_count) = {
         let registry = state.registry.lock().unwrap();
@@ -1325,7 +1728,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             .collect::<BTreeSet<_>>()
             .len();
         (
-            Layout::parse(panel.display.layout).unwrap_or(Layout::Full),
+            Layout::from_name(panel.display.layout).unwrap_or(Layout::Full),
             registry.revision + 1,
             rows,
         )
@@ -1344,18 +1747,26 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             let panel = desktop.panels.get_mut(label)?;
             let closed = panel.closed_frame?;
             let visible = panel.visible_frame?;
-            let (frame, detail) = detail_frame(closed, visible, layout, id, session, row_count);
+            let fitted = FITTED.with_borrow(|fitted| fitted.get(&id).copied());
+            let (frame, detail) =
+                detail_frame(closed, visible, layout, id, session, row_count, fitted);
             let window = native(&panel.window)?;
-            KEYABLE.store(true, Ordering::Relaxed);
-            window.makeKeyWindow();
-            KEYABLE.store(false, Ordering::Relaxed);
-            if !window.isKeyWindow() {
-                return None;
+            // A panel opened by hovering leaves the keyboard where it is.
+            if !hover {
+                KEYABLE.store(true, Ordering::Relaxed);
+                window.makeKeyWindow();
+                KEYABLE.store(false, Ordering::Relaxed);
+                if !window.isKeyWindow() {
+                    return None;
+                }
             }
             update_panel(panel, frame);
             Some(detail)
         })
         .ok_or("The Workspace bar could not take the keyboard.")?;
+    // The pointer is over the reading that opened it.
+    HOVER.replace(hover.then(|| (label.to_owned(), true)));
+    refresh_pointer_watch();
 
     commit_detail(&state.registry, label, detail, |label| {
         device::send_current(app, label)
@@ -1370,6 +1781,75 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
     start_monitor(label);
     emit_snapshot(app, label);
     crate::manager::bar_changed();
+    Ok(())
+}
+
+/// Sizes the open detail's window to the content the page measured, within
+/// the display. Nothing happens when no detail is open or the size is the same.
+pub(super) fn fit_detail(
+    app: &AppHandle,
+    label: &str,
+    session: u64,
+    height: f64,
+) -> Result<(), String> {
+    if !height.is_finite() {
+        return Err("The panel height must be a number.".into());
+    }
+    let handle = app.clone();
+    let label = label.to_owned();
+    on_main(app, move |_| {
+        fit_open_detail(&handle, &label, session, height)
+    })?
+}
+
+fn fit_open_detail(app: &AppHandle, label: &str, session: u64, height: f64) -> Result<(), String> {
+    let state = app.state::<State>();
+    let (layout, open, rows) = {
+        let registry = state.registry.lock().unwrap();
+        let Some(open) = registry.details.get_session(label, session).cloned() else {
+            // No detail is open, or a newer one replaced the sender.
+            return Ok(());
+        };
+        let Some(panel) = registry.panels.get(label) else {
+            return Ok(());
+        };
+        let rows = registry
+            .workspaces
+            .rows
+            .iter()
+            .map(|row| row.display_id.as_deref())
+            .collect::<BTreeSet<_>>()
+            .len();
+        (
+            Layout::from_name(panel.display.layout).unwrap_or(Layout::Full),
+            open,
+            rows,
+        )
+    };
+    FITTED.with_borrow_mut(|fitted| fitted.insert(open.id, height));
+    let detail = DESKTOP.with_borrow_mut(|desktop| {
+        let panel = desktop.panels.get_mut(label)?;
+        let closed = panel.closed_frame?;
+        let visible = panel.visible_frame?;
+        let (frame, detail) = detail_frame(
+            closed,
+            visible,
+            layout,
+            open.id,
+            open.session,
+            rows,
+            Some(height),
+        );
+        if detail == open {
+            return None;
+        }
+        update_panel(panel, frame);
+        Some(detail)
+    });
+    if let Some(detail) = detail {
+        commit_detail(&state.registry, label, detail, |_| {});
+        emit_snapshot(app, label);
+    }
     Ok(())
 }
 
@@ -1396,6 +1876,14 @@ const PANEL_GAP: f64 = 6.0;
 /// where the window ends on screen. Panel sizes and positions exclude it.
 const SHADOW_MARGIN: f64 = 24.0;
 
+/// How far from a display's side edge a panel stays, so it never sits flush
+/// against the screen. A wing or notch tab keeps `SHADOW_MARGIN` instead.
+const PANEL_EDGE: f64 = 10.0;
+
+/// The height a detail panel's window starts with, before the page reports
+/// the content's own. The display clamps it.
+const INITIAL_PANEL_HEIGHT: f64 = 640.0;
+
 /// Extends the native bar along its inner edge and supplies the usable
 /// extent of the detail to its page. The bar keeps its original reservation.
 fn detail_frame(
@@ -1405,7 +1893,19 @@ fn detail_frame(
     id: PanelId,
     session: u64,
     rows: usize,
+    fit: Option<f64>,
 ) -> (NSRect, OpenPanel) {
+    // Capsule bars keep transparent shadow room under their row; the panel
+    // hangs from the row itself.
+    let room = if layout == Layout::Capsules {
+        layout::SHADOW_BELOW.min(closed.size.height)
+    } else {
+        0.0
+    };
+    let closed = NSRect::new(
+        NSPoint::new(closed.origin.x, closed.origin.y + room),
+        NSSize::new(closed.size.width, closed.size.height - room),
+    );
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
@@ -1423,12 +1923,18 @@ fn detail_frame(
             720.0,
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
         ),
-        PanelId::Cpu => (400.0, 520.0),
-        PanelId::Memory => (400.0, 540.0),
-        PanelId::AiUsage => (420.0, 520.0),
-        PanelId::Battery => (340.0, 300.0),
-        PanelId::Volume => (340.0, 280.0),
-        PanelId::Clock => (340.0, 400.0),
+        // Widths are the studio's. The page reports each panel's own height
+        // once it has drawn, so these start tall and shrink to fit.
+        PanelId::Cpu => (380.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Memory => (380.0, INITIAL_PANEL_HEIGHT),
+        PanelId::AiUsage => (400.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Battery => (340.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Volume => (320.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Clock => (312.0, INITIAL_PANEL_HEIGHT),
+    };
+    let desired_height = match (id, fit) {
+        (PanelId::Overview, _) | (_, None) => desired_height,
+        (_, Some(height)) => height.max(1.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1453,14 +1959,12 @@ fn detail_frame(
     } else {
         let height =
             desired_height.min((origin.y - visible.origin.y - PANEL_GAP - SHADOW_MARGIN).max(0.0));
-        // Wings and the full bar span the display, so only a Centre wing
-        // window can end beside the panel and needs room for its shadow.
-        let side = if layout == Layout::CentreWing {
-            SHADOW_MARGIN
-        } else {
-            0.0
-        };
-        let width = if layout == Layout::CentreWing {
+        // Capsules and the full bar span the display, so only a Centre wing
+        // or a notch tab window can end beside the panel and needs room for
+        // its shadow. Both grow around their centre.
+        let centred = matches!(layout, Layout::CentreWing | Layout::NotchTab);
+        let side = if centred { SHADOW_MARGIN } else { PANEL_EDGE };
+        let width = if centred {
             let centre = origin.x + closed.size.width / 2.0;
             let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
             let width = max_width.min((room - 2.0 * side).max(0.0));
@@ -1521,6 +2025,10 @@ fn refresh_system_detail(app: &AppHandle) {
 }
 
 fn forget_detail(app: &AppHandle, label: &str) -> bool {
+    if HOVER.with_borrow(|hover| hover.as_ref().is_some_and(|(owner, _)| owner == label)) {
+        HOVER.replace(None);
+        refresh_pointer_watch();
+    }
     let closed = app
         .state::<State>()
         .registry
@@ -1624,11 +2132,22 @@ pub(super) fn close(app: &AppHandle, label: &str) {
 /// A hidden bar keeps its space so windows stay put through full screen and
 /// sleep; only a bar that is closed or disabled, and so absent, releases it.
 fn reservations(panels: &BTreeMap<String, PanelState>) -> (BTreeMap<String, Reservation>, bool) {
-    let reserved = panels
-        .values()
-        .map(|panel| (panel.display.id.clone(), panel.reservation))
-        .collect();
+    // A rail and its notch tab share a display, so their edges combine.
+    let mut reserved: BTreeMap<String, Reservation> = BTreeMap::new();
+    for panel in panels.values() {
+        let entry = reserved.entry(panel.display.id.clone()).or_default();
+        *entry = combine(*entry, panel.reservation);
+    }
     (reserved, panels.values().any(|panel| panel.shown))
+}
+
+/// Two bars' edges on one display: the lower top edge and each side's rail.
+fn combine(first: Reservation, second: Reservation) -> Reservation {
+    Reservation {
+        top: first.top.max(second.top),
+        left: first.left.or(second.left),
+        right: first.right.or(second.right),
+    }
 }
 
 fn update_reservations(app: &AppHandle) {
@@ -1780,6 +2299,9 @@ mod tests {
             wing_limit: None,
             narrow: false,
             widgets: Vec::new(),
+            preset: super::super::preset::Preset::default(),
+            primary: false,
+            window_sides: None,
         };
         (
             label(id),
@@ -2032,6 +2554,7 @@ mod tests {
             PanelId::Memory,
             1,
             0,
+            None,
         );
         let mut registry = Registry {
             panels: BTreeMap::from([(open.clone(), open_bar), ordinary, hidden.clone()]),
@@ -2065,6 +2588,7 @@ mod tests {
             PanelId::AiUsage,
             1,
             0,
+            None,
         );
         let mut registry = Registry {
             panels: BTreeMap::from([
@@ -2174,7 +2698,8 @@ mod tests {
     fn detail_frames_grow_inward_and_keep_clear_of_the_dock() {
         let visible = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(1432.0, 900.0));
         let top = rect(0.0, 950.0);
-        let (frame, panel) = detail_frame(top, visible, Layout::Wings, PanelId::Overview, 1, 2);
+        let (frame, panel) =
+            detail_frame(top, visible, Layout::Full, PanelId::Overview, 1, 2, None);
         assert_eq!(frame.origin.y + frame.size.height, 982.0);
         // The window reaches past the panel's bottom by the shadow's reach.
         assert_eq!(
@@ -2183,11 +2708,77 @@ mod tests {
         );
         assert_eq!(frame.size.width, top.size.width);
         assert_eq!(panel.inset, 80.0);
-        assert_eq!(panel.last_start, 792.0);
+        // A bar that spans the display keeps its panel off the right edge too.
+        assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
+
+        // A capsule bar's window keeps shadow room under its row; the panel
+        // hangs from the row and keeps clear of the display's side edges.
+        let capsules = NSRect::new(
+            NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
+            NSSize::new(1512.0, 32.0 + layout::SHADOW_BELOW),
+        );
+        let flush = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1512.0, 982.0));
+        let (frame, panel) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::AiUsage,
+            1,
+            0,
+            None,
+        );
+        assert_eq!(frame.origin.y + frame.size.height, 982.0);
+        assert_eq!(
+            frame.size.height,
+            32.0 + PANEL_GAP + panel.height + SHADOW_MARGIN
+        );
+        assert_eq!(panel.width, 400.0);
+        assert_eq!(panel.inset, PANEL_EDGE);
+        assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
+
+        // The page's measured height replaces the starting one, within the display.
+        let (_, fitted) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Battery,
+            1,
+            0,
+            Some(280.0),
+        );
+        assert_eq!(fitted.height, 280.0);
+        let (_, tall) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Battery,
+            1,
+            0,
+            Some(5_000.0),
+        );
+        assert_eq!(tall.height, 950.0 - PANEL_GAP - SHADOW_MARGIN);
+        let (_, overview) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Overview,
+            1,
+            2,
+            Some(90.0),
+        );
+        assert_ne!(overview.height, 90.0);
 
         let left = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(48.0, 932.0));
         let right = NSRect::new(NSPoint::new(1464.0, 50.0), left.size);
-        let (frame, panel) = detail_frame(left, visible, Layout::RailLeft, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            left,
+            visible,
+            Layout::RailLeft,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin, left.origin);
         assert_eq!(
             frame.size.width,
@@ -2200,8 +2791,15 @@ mod tests {
             panel.last_start + panel.height + SHADOW_MARGIN,
             left.size.height
         );
-        let (frame, panel) =
-            detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            right,
+            visible,
+            Layout::RailRight,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin.x + frame.size.width, 1512.0);
         assert_eq!(
             frame.origin.x,
@@ -2211,11 +2809,38 @@ mod tests {
     }
 
     #[test]
+    fn a_notch_tab_panel_grows_around_the_tab_with_room_for_its_shadow() {
+        let tab = NSRect::new(NSPoint::new(486.0, 938.0), NSSize::new(540.0, 44.0));
+        let visible = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
+        let (frame, panel) = detail_frame(
+            tab,
+            visible,
+            Layout::NotchTab,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
+        // The overview gets its full 720 points, not the tab's 540.
+        assert_eq!(panel.width, 720.0);
+        assert_eq!(frame.size.width, 720.0 + 2.0 * SHADOW_MARGIN);
+        assert_eq!(frame.origin.x + frame.size.width / 2.0, 756.0);
+        assert_eq!(panel.inset, SHADOW_MARGIN);
+    }
+
+    #[test]
     fn a_centre_wing_panel_grows_around_the_same_centre_and_stops_at_the_dock() {
         let wing = NSRect::new(NSPoint::new(400.0, 950.0), NSSize::new(200.0, 32.0));
         let visible = NSRect::new(NSPoint::new(180.0, 520.0), NSSize::new(820.0, 430.0));
-        let (frame, panel) =
-            detail_frame(wing, visible, Layout::CentreWing, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            wing,
+            visible,
+            Layout::CentreWing,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin, NSPoint::new(180.0, 520.0));
         assert_eq!(frame.size, NSSize::new(640.0, 462.0));
         assert_eq!(panel.width, 640.0 - 2.0 * SHADOW_MARGIN);
@@ -2232,7 +2857,7 @@ mod tests {
         let roomy = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
         let short = NSRect::new(NSPoint::new(0.0, 700.0), NSSize::new(1512.0, 250.0));
         for layout in [
-            Layout::Wings,
+            Layout::Capsules,
             Layout::Full,
             Layout::RailLeft,
             Layout::RailRight,
@@ -2248,16 +2873,24 @@ mod tests {
                         NSPoint::new(x, visible.origin.y),
                         NSSize::new(48.0, 982.0 - visible.origin.y),
                     )
+                } else if layout == Layout::Capsules {
+                    // The window keeps shadow room under the row.
+                    NSRect::new(
+                        NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
+                        NSSize::new(1512.0, layout::BAR_HEIGHT + layout::SHADOW_BELOW),
+                    )
                 } else {
                     rect(0.0, 950.0)
                 }
             };
-            let (frame, one) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1);
+            let (frame, one) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1, None);
             let (expanded, two) =
-                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2);
-            let (_, many) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8);
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2, None);
+            let (_, many) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8, None);
             let (limited, constrained) =
-                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2);
+                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2, None);
             assert_eq!(one.height, 272.0);
             assert_eq!(two.height, 480.0);
             assert_eq!(many.height, two.height);
@@ -2275,6 +2908,68 @@ mod tests {
                 assert_eq!(limited.origin.y, short.origin.y);
             }
         }
+    }
+
+    #[test]
+    fn a_rail_and_its_notch_tab_step_under_the_menu_bar_together() {
+        let rail = label("a");
+        let tab = tab_label("a");
+        assert!(display_label_is_bar(&rail));
+        assert!(!display_label_is_bar(&tab));
+        // edge::aside sees one entry per display, the bar's label.
+        let frame = Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 982.0,
+        };
+        let aside = edge::aside(None, (700.0, 981.0), [(rail.as_str(), frame)]);
+        assert_eq!(aside, Some(rail.as_str()));
+        assert!(steps_aside(&rail, aside));
+        assert!(steps_aside(&tab, aside));
+        assert!(!steps_aside(&tab_label("b"), aside));
+        assert!(!steps_aside(&tab, None));
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_a_rails_notch_tab_where_its_workspaces_are() {
+        let both = |label: &str| label == "bar-a" || label == "bar-a-tab";
+        assert_eq!(keyboard_label("a", both).as_deref(), Some("bar-a-tab"));
+        let bar_only = |label: &str| label == "bar-a";
+        assert_eq!(keyboard_label("a", bar_only).as_deref(), Some("bar-a"));
+        assert_eq!(keyboard_label("b", both), None);
+    }
+
+    #[test]
+    fn the_keyboard_passes_between_a_rail_and_its_notch_tab() {
+        assert_eq!(keyboard_sibling("bar-a-tab").as_deref(), Some("bar-a"));
+        assert_eq!(keyboard_sibling("bar-a").as_deref(), Some("bar-a-tab"));
+        assert_eq!(keyboard_sibling("main"), None);
+        assert_eq!(keyboard_sibling("settings-tab"), None);
+        assert_eq!(pass_start(true), "first");
+        assert_eq!(pass_start(false), "last");
+    }
+
+    #[test]
+    fn a_rail_and_its_notch_tab_combine_their_edges() {
+        let rail = Reservation {
+            top: Some(38),
+            left: Some(48),
+            ..Reservation::default()
+        };
+        let tab = Reservation {
+            top: Some(44),
+            ..Reservation::default()
+        };
+        assert_eq!(
+            combine(rail, tab),
+            Reservation {
+                top: Some(44),
+                left: Some(48),
+                right: None
+            }
+        );
+        assert_eq!(combine(Reservation::default(), rail), rail);
     }
 
     #[test]

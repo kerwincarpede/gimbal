@@ -20,7 +20,7 @@ function expectReading(label: string, glyphs: string) {
   const value = glyphs.trimStart();
   const description = value === "—" ? `${label} unavailable` : `${label}: ${value}`;
   const widget = screen.getByRole("button", { name: description });
-  expect(widget).toHaveAttribute("title", description);
+  expect(widget).not.toHaveAttribute("title");
   const display = widget.querySelector(".bar-system-value");
   expect(display).toHaveAttribute("aria-hidden", "true");
 

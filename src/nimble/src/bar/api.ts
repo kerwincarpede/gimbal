@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { StoredPreset } from "./preset";
 
 /** The layouts a display can choose. */
-export type BarLayout = "wings" | "centre-wing" | "full" | "rail-left" | "rail-right";
+export type BarLayout = "capsules" | "centre-wing" | "full" | "rail-left" | "rail-right" | "notch-tab";
 
 /** A widget's place in a display's order and whether it shows. Mirrors `WidgetSetting` in src-tauri/src/bar/settings.rs. */
 export interface BarWidgetSetting {
@@ -21,6 +22,16 @@ export interface BarDisplay {
   /** Below about 1,500 points wide. */
   narrow: boolean;
   widgets: BarWidgetSetting[];
+  /** The active preset as stored; read it with `presetValues`, which fills gaps from Default. */
+  preset?: StoredPreset;
+  /** Where tiled windows sit from the display's sides, once the tiler has worked it out. */
+  windowSides?: BarWindowSides;
+}
+
+/** Mirrors `WindowSides` in src-tauri/src/bar/mod.rs. Points from each side edge. */
+export interface BarWindowSides {
+  left: number;
+  right: number;
 }
 
 /** Mirrors `Workspace` in src-tauri/src/bar/mod.rs. */
@@ -30,6 +41,8 @@ export interface BarWorkspace {
   focused: boolean;
   showing: boolean;
   windows: number;
+  /** Its place in the configured order, from 1, counted across every display. */
+  position?: number;
 }
 
 /** Mirrors `Workspaces` in src-tauri/src/bar/mod.rs. */
@@ -108,12 +121,24 @@ export interface BarOverviewTile {
   height: number;
 }
 
-export function barPanelOpen(id: BarPanelId): Promise<void> {
-  return invoke("bar_panel_open", { id });
+/** Opens a panel. One opened by hovering leaves the keyboard with the app in front. */
+export function barPanelOpen(id: BarPanelId, hover = false): Promise<void> {
+  return invoke("bar_panel_open", hover ? { id, hover } : { id });
 }
+
+/** Sent to a bar whose panel opened on hover once the pointer leaves its window. */
+export const BAR_POINTER_LEFT_EVENT = "bar://pointer-left";
 
 export function barPanelClose(): Promise<void> {
   return invoke("bar_panel_close");
+}
+
+/**
+ * Sizes the open panel's window to its content, in points. AppKit keeps it on
+ * the display and ignores a request from a panel that is no longer open.
+ */
+export function barPanelFit(session: number, height: number): Promise<void> {
+  return invoke("bar_panel_fit", { session, height });
 }
 
 /** Sent to the display's webview when its layout or Workspaces change. */
@@ -127,15 +152,33 @@ export function barWingUpdate(presentation: number, width?: number): Promise<voi
   return invoke("bar_wing_update", { presentation, width });
 }
 
-/** Sent to this display's bar when `bar-focus` gives it the keyboard. */
+/**
+ * Sent to this display's bar when `bar-focus` gives it the keyboard. When the
+ * keyboard passes between a rail and its notch tab, the payload says which
+ * stop takes focus.
+ */
 export const BAR_FOCUS_EVENT = "bar://focus";
 
+/** Which stop takes focus when the keyboard passes to this window. */
+export type BarFocusStart = "first" | "last";
+
 /** Sent to this display's bar when its panel lost the keyboard to another app. */
+/** Sent when a bar window is parked: its page unmounts until the next state. */
+export const BAR_PARKED_EVENT = "bar://parked";
+
 export const BAR_RESIGNED_EVENT = "bar://resigned";
 
 /** Gives the keyboard back to the app in front. */
 export function barRelease(): Promise<void> {
   return invoke("bar_release");
+}
+
+/**
+ * Moves the keyboard between a rail and its notch tab, forwards past the last
+ * stop or backwards past the first. Resolves whether it moved.
+ */
+export function barFocusPass(forward: boolean): Promise<boolean> {
+  return invoke("bar_focus_pass", { forward });
 }
 
 /** Gets the initial state of this display's bar. */
@@ -169,6 +212,25 @@ export interface BarSettingsStatus {
   enabled: boolean;
   menuBarAutoHide: boolean;
   displays: BarDisplayStatus[];
+  /** The active preset's name. */
+  preset?: string;
+  /** Default first, then the user's presets. */
+  presets?: BarPresetEntry[];
+}
+
+/** Mirrors `Entry` in src-tauri/src/bar/preset.rs. */
+export interface BarPresetEntry {
+  name: string;
+  readOnly: boolean;
+  values: StoredPreset;
+}
+
+/** Mirrors `Change` in src-tauri/src/bar/preset.rs. */
+export interface BarPresetChange {
+  select?: string;
+  save?: { name: string; values: StoredPreset };
+  rename?: { from: string; to: string };
+  delete?: string;
 }
 
 /** A connected display and its saved choices. `auto` means the display's default layout. */
@@ -184,6 +246,7 @@ export interface BarSettingsRequest {
   enabled?: boolean;
   openMenuBarSettings?: boolean;
   display?: { id: string; layout?: BarLayout | "auto"; widgets?: BarWidgetSetting[] };
+  preset?: BarPresetChange;
 }
 
 /** Reads or saves the opt-in and can open the macOS menu bar preferences. */

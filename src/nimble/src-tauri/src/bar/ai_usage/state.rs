@@ -106,11 +106,49 @@ impl State {
             Ok(reading) => {
                 provider.detail = reading.detail;
                 provider.limits = reading.limits;
+                provider.resets = reading.resets;
                 provider.checked_at = Some(now);
                 provider.error = None;
             }
             Err(error) => provider.error = Some(error.message(id)),
         }
+        self.recompute(now)
+    }
+
+    /// Starts from readings saved before Nimble last quit. Called once, before
+    /// `configure`, which drops any provider no longer selected.
+    pub(super) fn restore(&mut self, saved: Readings) {
+        for (id, provider) in saved {
+            if provider.checked_at.is_some() && !provider.limits.is_empty() {
+                self.readings.entry(id).or_insert(provider);
+            }
+        }
+    }
+
+    /// The readings worth saving: every provider's last good check.
+    pub(super) fn saved(&self) -> Readings {
+        self.readings
+            .iter()
+            .filter(|(_, provider)| provider.checked_at.is_some() && !provider.limits.is_empty())
+            .map(|(id, provider)| (id.clone(), provider.clone()))
+            .collect()
+    }
+
+    /// When a provider was last checked successfully, in Unix seconds.
+    pub(super) fn checked_at(&self, id: &str) -> Option<i64> {
+        self.readings.get(id)?.checked_at
+    }
+
+    /// Records when a provider that is limiting checks will be tried again.
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn set_retry(&mut self, id: ProviderId, at: Option<i64>, now: i64) -> Changes {
+        let Some(provider) = self.readings.get_mut(id.id()) else {
+            return Changes::default();
+        };
+        if provider.retry_at == at {
+            return Changes::default();
+        }
+        provider.retry_at = at;
         self.recompute(now)
     }
 
@@ -167,6 +205,7 @@ mod tests {
     fn reading(remaining: f64) -> Reading {
         Reading {
             detail: None,
+            resets: None,
             limits: vec![Limit {
                 name: "Daily".into(),
                 group: None,
@@ -188,6 +227,39 @@ mod tests {
             1000,
         );
         state
+    }
+
+    #[test]
+    fn good_readings_are_saved_without_errors_and_come_back_after_a_restart() {
+        let mut state = configured(5);
+        assert!(state.saved().is_empty(), "nothing checked yet");
+        state.checked(Claude, Ok(reading(50.0)), 1000);
+        state.checked(Claude, Err(Error::RateLimited), 1100);
+        let json = serde_json::to_string(&state.saved()).unwrap();
+        assert!(!json.contains("limiting"), "errors are never saved: {json}");
+
+        let mut restarted = State::default();
+        restarted.restore(serde_json::from_str(&json).unwrap());
+        restarted.configure(
+            &AiUsageSettings {
+                providers: vec![Claude],
+                interval_minutes: 5,
+                ..Default::default()
+            },
+            1200,
+        );
+        assert_eq!(restarted.checked_at("claude"), Some(1000));
+        assert_eq!(restarted.usage(true).summary.percent, Some(50));
+    }
+
+    #[test]
+    fn a_provider_limiting_checks_says_when_it_is_tried_again() {
+        let mut state = configured(5);
+        state.checked(Claude, Err(Error::RateLimited), 1000);
+        assert!(state.set_retry(Claude, Some(1600), 1000).any());
+        assert!(!state.set_retry(Claude, Some(1600), 1000).any());
+        let providers = state.usage(true).providers.unwrap();
+        assert_eq!(providers[0].retry_at, Some(1600));
     }
 
     #[test]
@@ -222,7 +294,7 @@ mod tests {
         state.checked(Claude, Err(Error::RateLimited), 1020);
         assert_eq!(
             state.usage(true).providers.unwrap()[0].message.as_deref(),
-            Some("Claude is rate limiting usage checks.")
+            Some("Claude is limiting usage checks, so Nimble is waiting.")
         );
         state.checked(Claude, Ok(reading(60.0)), 1030);
         assert!(!state.usage(false).summary.stale);
@@ -272,7 +344,7 @@ mod tests {
         assert!(state.usage(true).refresh.running);
         assert!(!state.set_running(true).any());
         let settings = AiUsageSettings {
-            display: AiUsageDisplay::ByProvider,
+            display: AiUsageDisplay::Lowest,
             ..Default::default()
         };
         assert_eq!(
@@ -282,7 +354,7 @@ mod tests {
                 detail: false
             }
         );
-        assert_eq!(state.usage(false).display, AiUsageDisplay::ByProvider);
+        assert_eq!(state.usage(false).display, AiUsageDisplay::Lowest);
         assert!(!state.configure(&settings, 1000).any());
     }
 }

@@ -83,6 +83,8 @@ export interface DeviceBatteryHealth {
   /** Full charge capacity as a percentage of the design capacity. */
   maxCapacity: number | null;
   condition: DeviceBatteryCondition | null;
+  /** Whole degrees Celsius. */
+  temperature?: number | null;
 }
 
 /** The outputs the Volume panel can switch to. Read when the panel opens. */
@@ -93,6 +95,19 @@ export function audioOutputs(): Promise<DeviceOutputChoice[]> {
 /** Makes another output the default; its reading follows as an event. */
 export function setAudioOutput(outputId: number): Promise<void> {
   return invoke("set_audio_output", { outputId });
+}
+
+/** One kept charge reading. Mirrors `BatterySample` in src-tauri/src/bar/device/history.rs. */
+export interface DeviceBatterySample {
+  /** Unix seconds. */
+  at: number;
+  percent: number;
+  charging: boolean;
+}
+
+/** The last 12 hours of charge, sampled every 30 minutes and kept in memory. */
+export function batteryHistory(): Promise<DeviceBatterySample[]> {
+  return invoke("battery_history");
 }
 
 /** Reads cycle count, capacity and condition when the Battery panel opens. */

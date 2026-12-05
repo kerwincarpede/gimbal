@@ -254,9 +254,9 @@ function General() {
           <div className="set-row">
             <div>
               <b>Resume window management at login</b>
-              <p>Saved on this Mac only. At login, Nimble brings back parked windows before resuming management. It needs Accessibility access, and any other window manager must be off.</p>
+              <p>Saved on this Mac only. Nimble turns management on whenever you open it. This setting also turns it on when Nimble starts at login, after bringing back parked windows. It needs Accessibility access, and any other window manager must be off.</p>
               {!startAtLogin && <p id={resumeReasonId}>Turn on Start at login to use this setting.</p>}
-              {loginReason && <p className="msg warn" role="status">At the last login, management stayed off. {loginReason} Turn it on from Workspaces when you’re ready.</p>}
+              {loginReason && <p className="msg warn" role="status">Management stayed off when Nimble started. {loginReason} Turn it on from Workspaces when you’re ready.</p>}
             </div>
             <Switch
               label="Resume window management at login"

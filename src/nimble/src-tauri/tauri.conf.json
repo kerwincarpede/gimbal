@@ -14,7 +14,7 @@
       {
         "label": "main",
         "title": "Nimble",
-        "maximized": true,
+        "center": true,
         "width": 960,
         "height": 640,
         "minWidth": 480,

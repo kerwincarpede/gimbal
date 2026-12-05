@@ -5,6 +5,22 @@ use crate::tiling::Rect;
 /// The height of a bar along the top, or more where a camera needs it.
 pub(super) const BAR_HEIGHT: f64 = 32.0;
 
+/// A capsule row for these tests: 32 points tall, 4 from the top, and room
+/// for their shadow. Presets pass their own row to `geometry_with_row`.
+#[cfg(test)]
+pub(super) const CAPSULE_ROW: f64 = 44.0;
+
+/// Transparent room under the capsule row, so a capsule's drop shadow fades
+/// out instead of ending at the window's edge. Clicks there pass through to
+/// the windows beneath, and the work area reserves only the row.
+pub(super) const SHADOW_BELOW: f64 = 24.0;
+
+/// Room on each side of the camera, or of the middle, for a rail's Workspaces.
+pub(super) const NOTCH_TAB_SIDE: f64 = 150.0;
+
+/// Room in the notch tab for the widest camera.
+pub(super) const NOTCH_TAB_CAMERA: f64 = 240.0;
+
 /// The rail's width in points.
 pub(super) const RAIL_WIDTH: f64 = 48.0;
 /// The row under a camera that stays clear of windows.
@@ -17,18 +33,23 @@ const WING_MARGIN: f64 = 12.0;
 /// How a display draws its bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Layout {
-    Wings,
+    /// Readings in floating capsules beside a notch extension or notch tab.
+    Capsules,
     CentreWing,
     Full,
     RailLeft,
     RailRight,
+    /// The small window that holds a rail's Workspaces at the notch. It is
+    /// never stored; a rail display gets one beside its rail.
+    NotchTab,
 }
 
 impl Layout {
     /// Reads a stored name. Unknown names, and `auto`, mean the default.
     pub(super) fn parse(name: &str) -> Option<Self> {
         match name {
-            "wings" => Some(Self::Wings),
+            // Three wings gave way to capsules; a saved choice shows them.
+            "capsules" | "wings" => Some(Self::Capsules),
             "centre-wing" => Some(Self::CentreWing),
             "full" => Some(Self::Full),
             "rail-left" => Some(Self::RailLeft),
@@ -37,20 +58,27 @@ impl Layout {
         }
     }
 
+    /// Reads a resolved name, including the notch tab, which `parse` refuses
+    /// because it is never stored.
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        Self::parse(name).or_else(|| (name == Self::NotchTab.name()).then_some(Self::NotchTab))
+    }
+
     /// Mirrors `BarLayout` in `src/bar/api.ts`.
     pub(super) fn name(self) -> &'static str {
         match self {
-            Self::Wings => "wings",
+            Self::Capsules => "capsules",
             Self::CentreWing => "centre-wing",
             Self::Full => "full",
             Self::RailLeft => "rail-left",
             Self::RailRight => "rail-right",
+            Self::NotchTab => "notch-tab",
         }
     }
 
-    /// The stored choice, or three wings on a notched display and a full bar elsewhere.
-    pub(super) fn resolve(stored: &str, notched: bool) -> Self {
-        Self::parse(stored).unwrap_or(if notched { Self::Wings } else { Self::Full })
+    /// The stored choice, or capsules on every display.
+    pub(super) fn resolve(stored: &str) -> Self {
+        Self::parse(stored).unwrap_or(Self::Capsules)
     }
 
     pub(super) fn is_rail(self) -> bool {
@@ -61,6 +89,25 @@ impl Layout {
 /// Whether a display this wide uses the narrow arrangement.
 pub(super) fn is_narrow(width: f64) -> bool {
     width < NARROW_BELOW
+}
+
+/// Whether the pointer is in the transparent shadow room under a capsule
+/// row, where clicks go to the windows beneath. `closed` is the bar's window
+/// and `margin` the room it keeps under its row, all in AppKit points.
+pub(super) fn in_shadow_room(closed: Frame, margin: f64, pointer: (f64, f64)) -> bool {
+    margin > 0.0
+        && pointer.0 >= closed.x
+        && pointer.0 < closed.x + closed.width
+        && pointer.1 >= closed.y
+        && pointer.1 < closed.y + margin
+}
+
+/// Whether the pointer is inside a window's frame, in AppKit points.
+pub(super) fn contains(frame: Frame, pointer: (f64, f64)) -> bool {
+    pointer.0 >= frame.x
+        && pointer.0 < frame.x + frame.width
+        && pointer.1 >= frame.y
+        && pointer.1 < frame.y + frame.height
 }
 
 /// The edges a bar claims, in top-left desktop coordinates.
@@ -90,14 +137,35 @@ pub(super) struct Geometry {
     pub reservation: Reservation,
 }
 
-/// Places a bar on one display. `full` is the display's frame, `visible` its
-/// frame without the Dock, and `desktop_top` the height of the primary display.
+/// Places a bar on one display with the Default preset's capsule row.
+#[cfg(test)]
 pub(super) fn geometry(
     layout: Layout,
     full: Frame,
     visible: Frame,
     notch_height: f64,
     desktop_top: f64,
+) -> Geometry {
+    geometry_with_row(
+        layout,
+        full,
+        visible,
+        notch_height,
+        desktop_top,
+        CAPSULE_ROW,
+    )
+}
+
+/// Places a bar on one display. `full` is the display's frame, `visible` its
+/// frame without the Dock, `desktop_top` the height of the primary display,
+/// and `capsule_row` the height the active preset's capsules need.
+pub(super) fn geometry_with_row(
+    layout: Layout,
+    full: Frame,
+    visible: Frame,
+    notch_height: f64,
+    desktop_top: f64,
+    capsule_row: f64,
 ) -> Geometry {
     let top = full.y + full.height;
     // The top-left distance from the display's top edge to a row's bottom.
@@ -123,13 +191,42 @@ pub(super) fn geometry(
             },
         };
     }
-    let height = BAR_HEIGHT.max(notch_height);
+    if layout == Layout::NotchTab {
+        // Centred at the top; a notched display's rail already keeps the
+        // camera row clear, so only a display without one reserves the tab's row.
+        let height = capsule_row.max(1.0).max(notch_height);
+        let width = (2.0 * NOTCH_TAB_SIDE + NOTCH_TAB_CAMERA).min(full.width);
+        return Geometry {
+            frame: Frame {
+                x: full.x + (full.width - width) / 2.0,
+                y: top - height,
+                width,
+                height,
+            },
+            reservation: Reservation {
+                top: (notch_height <= 0.0).then(|| below(height)),
+                ..Reservation::default()
+            },
+        };
+    }
+    let row = if layout == Layout::Capsules {
+        capsule_row.max(1.0)
+    } else {
+        BAR_HEIGHT
+    };
+    let height = row.max(notch_height);
+    // Capsules cast a shadow below the row; the window holds its tail.
+    let margin = if layout == Layout::Capsules {
+        SHADOW_BELOW
+    } else {
+        0.0
+    };
     Geometry {
         frame: Frame {
             x: full.x,
-            y: top - height,
+            y: top - height - margin,
             width: full.width,
-            height,
+            height: height + margin,
         },
         reservation: Reservation {
             top: Some(below(height)),
@@ -207,12 +304,14 @@ mod tests {
 
     #[test]
     fn unknown_layouts_fall_back_to_the_display_default() {
-        assert_eq!(Layout::resolve("rail-left", true), Layout::RailLeft);
-        assert_eq!(Layout::resolve("sideways", true), Layout::Wings);
-        assert_eq!(Layout::resolve("auto", false), Layout::Full);
-        assert_eq!(Layout::resolve("", false), Layout::Full);
+        assert_eq!(Layout::resolve("rail-left"), Layout::RailLeft);
+        assert_eq!(Layout::resolve("sideways"), Layout::Capsules);
+        assert_eq!(Layout::resolve("auto"), Layout::Capsules);
+        assert_eq!(Layout::resolve(""), Layout::Capsules);
+        assert_eq!(Layout::resolve("wings"), Layout::Capsules);
+        assert_eq!(Layout::resolve("full"), Layout::Full);
         for layout in [
-            Layout::Wings,
+            Layout::Capsules,
             Layout::CentreWing,
             Layout::Full,
             Layout::RailLeft,
@@ -221,6 +320,18 @@ mod tests {
             assert_eq!(Layout::parse(layout.name()), Some(layout));
         }
         assert!(Layout::RailRight.is_rail() && !Layout::Full.is_rail());
+    }
+
+    #[test]
+    fn a_rail_keeps_its_workspaces_in_a_notch_tab_at_the_top() {
+        let notched = geometry_with_row(Layout::NotchTab, MACBOOK, MACBOOK, 38.0, 982.0, 44.0);
+        assert_eq!(notched.frame, frame(756.0 - 270.0, 938.0, 540.0, 44.0));
+        assert_eq!(notched.reservation, Reservation::default());
+        let external = geometry_with_row(Layout::NotchTab, MACBOOK, MACBOOK, 0.0, 982.0, 40.0);
+        assert_eq!(external.reservation.top, Some(40));
+        assert_eq!(Layout::parse("notch-tab"), None);
+        assert_eq!(Layout::from_name("notch-tab"), Some(Layout::NotchTab));
+        assert_eq!(Layout::from_name("rail-left"), Some(Layout::RailLeft));
     }
 
     #[test]
@@ -386,10 +497,40 @@ mod tests {
     }
 
     #[test]
+    fn clicks_pass_through_only_the_shadow_room_under_the_row() {
+        let window = frame(0.0, 914.0, 1512.0, 68.0);
+        assert!(in_shadow_room(window, SHADOW_BELOW, (100.0, 920.0)));
+        assert!(!in_shadow_room(window, SHADOW_BELOW, (100.0, 940.0)));
+        assert!(!in_shadow_room(window, SHADOW_BELOW, (1600.0, 920.0)));
+        assert!(!in_shadow_room(window, 0.0, (100.0, 920.0)));
+    }
+
+    #[test]
+    fn the_pointer_is_inside_a_window_up_to_its_far_edges() {
+        let window = frame(0.0, 914.0, 1512.0, 68.0);
+        assert!(contains(window, (0.0, 914.0)));
+        assert!(contains(window, (1511.0, 981.0)));
+        assert!(!contains(window, (1512.0, 920.0)));
+        assert!(!contains(window, (100.0, 913.0)));
+    }
+
+    #[test]
     fn top_bars_cover_the_width_and_grow_to_the_camera() {
-        let wings = geometry(Layout::Wings, MACBOOK, MACBOOK, 38.0, 982.0);
-        assert_eq!(wings.frame, frame(0.0, 944.0, 1512.0, 38.0));
-        assert_eq!(wings.reservation.top, Some(38));
+        let capsules = geometry(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0);
+        // The window keeps shadow room under the row; only the row is reserved.
+        assert_eq!(
+            capsules.frame,
+            frame(0.0, 938.0 - SHADOW_BELOW, 1512.0, 44.0 + SHADOW_BELOW)
+        );
+        assert_eq!(capsules.reservation.top, Some(44));
+        let external = geometry(Layout::Capsules, MACBOOK, MACBOOK, 0.0, 982.0);
+        assert_eq!(external.frame.height, CAPSULE_ROW + SHADOW_BELOW);
+        // A preset with 36-point capsules 12 points from the top gets a 48-point row.
+        let tall = geometry_with_row(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0, 48.0);
+        assert_eq!(tall.frame.height, 48.0 + SHADOW_BELOW);
+        assert_eq!(tall.reservation.top, Some(48));
+        let full = geometry_with_row(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0, 48.0);
+        assert_eq!(full.frame.height, BAR_HEIGHT);
         let full = geometry(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0);
         assert_eq!(full.frame.height, 32.0);
         assert_eq!(

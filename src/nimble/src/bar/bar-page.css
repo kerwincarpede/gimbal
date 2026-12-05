@@ -5,3 +5,8 @@
   margin: 0 auto;
   padding: 16px 24px 20px;
 }
+
+/* Preset sliders get room to drag, and a fixed column so a value and its unit stay on one line. */
+.bar-preset-slider { flex-wrap: nowrap; gap: 10px; }
+.bar-preset-slider input[type="range"] { flex: none; width: 180px; min-width: 0; }
+.bar-preset-slider output { flex: none; width: 64px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }

@@ -66,19 +66,30 @@ export function isoWeek(date: Date) {
   return Math.floor(dayOfYear / 7) + 1;
 }
 
+/** "Saturday 5 December": the panel's date line, from the same civil date as the clock. */
+export function todayLabel(clock: DeviceClock) {
+  const date = localDate(clock);
+  return `${longWeekday.format(date)} ${new Intl.DateTimeFormat(undefined, { timeZone, day: "numeric", month: "long" }).format(date)}`;
+}
+
+/** The ISO week number of the clock's local date. */
+export function weekNumber(clock: DeviceClock) {
+  return isoWeek(localDate(clock));
+}
+
 /** Every month shows six weeks, so the panel keeps its height as it pages. */
 const CALENDAR_WEEKS = 6;
 
 /**
- * The month `months` away from today, in six whole weeks from the system's
- * first weekday. Each week carries the ISO number of the Thursday it contains.
+ * The month `months` away from today, in six whole weeks from Monday, so each
+ * row is one ISO week. Each week carries the ISO number of its Thursday.
  */
 export function monthCalendar(clock: DeviceClock, months = 0) {
   const today = localDate(clock);
   const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + months, 1, 12));
   const month = first.getUTCMonth();
   const start = new Date(first);
-  start.setUTCDate(1 - ((first.getUTCDay() - clock.firstWeekday + 7) % 7));
+  start.setUTCDate(1 - ((first.getUTCDay() + 6) % 7));
   const weeks: { number: number; days: { key: number; label: string; day: string; inMonth: boolean; current: boolean }[] }[] = [];
   for (let cursor = start; weeks.length < CALENDAR_WEEKS;) {
     const days = Array.from({ length: 7 }, (_, index) => {
@@ -93,7 +104,7 @@ export function monthCalendar(clock: DeviceClock, months = 0) {
       };
     });
     const thursday = new Date(cursor);
-    thursday.setUTCDate(cursor.getUTCDate() + ((4 - cursor.getUTCDay() + 7) % 7));
+    thursday.setUTCDate(cursor.getUTCDate() + 3);
     weeks.push({ number: isoWeek(thursday), days });
     cursor = new Date(cursor);
     cursor.setUTCDate(cursor.getUTCDate() + 7);

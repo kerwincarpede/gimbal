@@ -204,6 +204,20 @@ impl State {
         self.tiling() && self.keys_held_until.is_none_or(|until| now >= until)
     }
 
+    /// Which of Nimble's keys should be registered at `now`: none while a
+    /// key is recorded, and only the keys that show Nimble while it manages
+    /// no windows.
+    #[cfg(unix)]
+    fn key_scope(&self, now: std::time::Instant) -> shortcuts::Scope {
+        if self.keys_held_until.is_some_and(|until| now < until) {
+            shortcuts::Scope::Off
+        } else if self.keys_active(now) {
+            shortcuts::Scope::All
+        } else {
+            shortcuts::Scope::Nimble
+        }
+    }
+
     fn snapshot(&self) -> Value {
         let env = &self.observation;
         let mode = if self.recovery_pending() {
@@ -528,6 +542,25 @@ impl Manager {
         {
             let _ = tx.send(Event::BarChanged);
         }
+    }
+
+    /// Each display's tiling area under `config`, where Nimble's main window
+    /// is kept when it is shown.
+    #[cfg(any(test, target_os = "macos"))]
+    fn main_window_areas(
+        &self,
+        config: &crate::tiling::TilingConfig,
+    ) -> Vec<crate::main_window::Area> {
+        let state = self.state.lock().unwrap();
+        crate::tiling::screens(&state.observation.displays)
+            .into_iter()
+            .map(|screen| crate::main_window::Area {
+                id: screen.id.clone(),
+                work_area: screen.work_area,
+                tiling: config.tiling_area(&screen.id, &screen.name, screen.work_area),
+                primary: screen.primary,
+            })
+            .collect()
     }
 
     #[cfg(target_os = "macos")]
@@ -1004,36 +1037,34 @@ impl Manager {
                     )
         });
     }
+    /// Requests window management as Nimble starts, unless something makes
+    /// placement unsafe. A launch from the login item also needs Start at
+    /// login and the opt-in to resume management at login.
     #[cfg(any(test, target_os = "macos"))]
-    fn resume_at_login(
+    fn manage_at_launch(
         &self,
         login_launch: bool,
         start_at_login: Result<bool, String>,
         opted_in: bool,
     ) {
-        if !login_launch {
-            return;
-        }
         // Refresh also attempts journal recovery while placement is still off.
         self.refresh();
         self.update(|state| {
-            let reason = match start_at_login {
-                Err(error) => Some(format!("Could not check Start at login: {error}")),
-                Ok(false) => Some("Start at login is off.".into()),
-                Ok(true) if !opted_in => Some("Resume window management at login is off.".into()),
-                Ok(true) if state.recovery_pending() => {
-                    Some("Workspace recovery was pending at login.".into())
+            let reason = match (login_launch, start_at_login) {
+                (true, Err(error)) => Some(format!("Could not check Start at login: {error}")),
+                (true, Ok(false)) => Some("Start at login is off.".into()),
+                (true, Ok(true)) if !opted_in => {
+                    Some("Resume window management at login is off.".into())
                 }
-                Ok(true) if !state.observation.supported || !state.observation.permission => {
+                _ if state.recovery_pending() => Some("Workspace recovery was pending.".into()),
+                _ if !state.observation.supported || !state.observation.permission => {
                     Some("Window management needs Accessibility permission.".into())
                 }
-                Ok(true) => {
+                _ => {
                     if let Some(app) = &state.observation.conflict {
-                        Some(format!(
-                            "Another window manager was running at login: {app}."
-                        ))
+                        Some(format!("Another window manager was running: {app}."))
                     } else if state.recipes > 0 {
-                        Some("A Bench was running at login.".into())
+                        Some("A Bench was running.".into())
                     } else {
                         None
                     }
@@ -1976,7 +2007,7 @@ pub(crate) fn start(app: tauri::AppHandle, args: &[String]) {
             {
                 use tauri::Manager as _;
                 let runtime = app.state::<crate::runtime::RuntimeState>();
-                manager.resume_at_login(
+                manager.manage_at_launch(
                     login_launch,
                     login_item,
                     crate::background::resume_window_management_at_login(runtime.data_folder()),
@@ -2008,14 +2039,15 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
         &mut self,
         manager: &Manager,
         config: &crate::tiling::TilingConfig,
-        active: bool,
+        scope: shortcuts::Scope,
     ) -> Result<(), String> {
+        let active = scope == shortcuts::Scope::All;
         let service = active && self.keys.in_service();
         let result = self.keys.sync(
             self.registrar,
             self.tx,
             &config.shortcuts,
-            active,
+            scope,
             std::time::Instant::now(),
         );
         let error = match &result {
@@ -2067,7 +2099,7 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             Action::Reload => {
                 let next = settings()?;
                 self.keys.cancel();
-                let result = self.sync(manager, &next, true);
+                let result = self.sync(manager, &next, shortcuts::Scope::All);
                 if result.is_ok() {
                     *config = next;
                 } else {
@@ -2079,7 +2111,7 @@ impl<R: shortcuts::Registrar> KeyLoop<'_, R> {
             }
             Action::Service => {
                 self.keys.service();
-                let result = self.sync(manager, config, true);
+                let result = self.sync(manager, config, shortcuts::Scope::All);
                 if result.is_err() {
                     self.keys.cancel();
                 }
@@ -2217,6 +2249,29 @@ fn run_loop(
                 };
             let sample = manager.tick(refresh, &mut config, &settings);
             hooks.sample(sample, &config.hooks);
+            // Keep Nimble's window inside the tiling area as the bar or gaps change.
+            #[cfg(target_os = "macos")]
+            {
+                let areas = manager.main_window_areas(&config);
+                // Capsules line up with the windows' left and right edges.
+                crate::bar::publish_window_edges(
+                    app,
+                    areas
+                        .iter()
+                        .map(|area| {
+                            (
+                                area.id.clone(),
+                                (area.tiling.x, area.tiling.x + area.tiling.width),
+                            )
+                        })
+                        .collect(),
+                );
+                // The window may show after the first areas arrive, so its
+                // first placement is retried until it happens.
+                if crate::main_window::publish(areas) || crate::main_window::awaits_placement() {
+                    crate::main_window::place(app);
+                }
+            }
             tick = Instant::now() + Duration::from_secs(1);
         }
         #[cfg(target_os = "macos")]
@@ -2249,13 +2304,17 @@ fn run_loop(
             }
         }
         manager.poll_actions(Instant::now());
-        let active = manager.state.lock().unwrap().keys_active(Instant::now());
-        if key_loop.sync(manager, &config, active).is_err() {
+        let scope = manager.state.lock().unwrap().key_scope(Instant::now());
+        if key_loop.sync(manager, &config, scope).is_err() {
             // A failed one-shot registration must release all temporary keys.
             key_loop.keys.cancel();
-            let _ = key_loop
-                .keys
-                .sync(app, &tx, &config.shortcuts, false, Instant::now());
+            let _ = key_loop.keys.sync(
+                app,
+                &tx,
+                &config.shortcuts,
+                shortcuts::Scope::Off,
+                Instant::now(),
+            );
         }
         #[cfg(target_os = "macos")]
         {
@@ -2310,6 +2369,7 @@ fn run_loop(
         };
         let result = match action {
             Action::ToggleDisplayAwake => crate::bar::device::toggle_display_awake(app),
+            Action::ToggleNimble => crate::main_window::toggle(app),
             Action::BarFocus => {
                 if manager.state.lock().unwrap().tiling() {
                     crate::bar::focus(app)
@@ -2930,22 +2990,37 @@ mod tests {
     }
 
     #[test]
-    fn login_management_requires_the_login_launch_and_both_preferences() {
+    fn a_normal_launch_manages_windows_without_the_login_preferences() {
         let manual = Manager::new(observation);
-        manual.resume_at_login(false, Ok(true), true);
-        assert_eq!(snapshot(&manual)["ownership"], "disabled");
+        manual.manage_at_launch(false, Ok(false), false);
+        assert_eq!(snapshot(&manual)["ownership"], "manager");
         assert!(snapshot(&manual).get("loginManagementReason").is_none());
 
+        let unchecked = Manager::new(observation);
+        unchecked.manage_at_launch(false, Err("launchd".into()), false);
+        assert_eq!(snapshot(&unchecked)["ownership"], "manager");
+    }
+
+    #[test]
+    fn login_management_requires_both_preferences() {
         let login_disabled = Manager::new(observation);
-        login_disabled.resume_at_login(true, Ok(false), true);
+        login_disabled.manage_at_launch(true, Ok(false), true);
         assert_eq!(snapshot(&login_disabled)["ownership"], "disabled");
         assert_eq!(
             snapshot(&login_disabled)["loginManagementReason"],
             "Start at login is off."
         );
 
+        let unreadable = Manager::new(observation);
+        unreadable.manage_at_launch(true, Err("launchd".into()), true);
+        assert_eq!(snapshot(&unreadable)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&unreadable)["loginManagementReason"],
+            "Could not check Start at login: launchd"
+        );
+
         let resume_disabled = Manager::new(observation);
-        resume_disabled.resume_at_login(true, Ok(true), false);
+        resume_disabled.manage_at_launch(true, Ok(true), false);
         assert_eq!(snapshot(&resume_disabled)["ownership"], "disabled");
         assert_eq!(
             snapshot(&resume_disabled)["loginManagementReason"],
@@ -2953,8 +3028,67 @@ mod tests {
         );
 
         let opted_in = Manager::new(observation);
-        opted_in.resume_at_login(true, Ok(true), true);
+        opted_in.manage_at_launch(true, Ok(true), true);
         assert_eq!(snapshot(&opted_in)["ownership"], "manager");
+    }
+
+    #[test]
+    fn the_main_window_area_is_each_display_s_tiling_area() {
+        let manager = Manager::new(|| Observation {
+            displays: json!([
+                {"id": "laptop", "name": "Built-in", "primary": true,
+                    "workArea": {"x": 0, "y": 25, "width": 1440, "height": 875}},
+                {"id": "wide", "name": "Wide", "primary": false,
+                    "workArea": {"x": 1440, "y": 0, "width": 2560, "height": 1440}},
+            ]),
+            ..observation()
+        });
+        manager.refresh();
+        let config: crate::tiling::TilingConfig =
+            serde_json::from_value(json!({"outer": 10})).unwrap();
+        let areas = manager.main_window_areas(&config);
+        assert_eq!(areas.len(), 2);
+        assert!(areas[0].primary && !areas[1].primary);
+        assert_eq!(areas[0].work_area.height, 875);
+        let tiling = areas[1].tiling;
+        assert_eq!(
+            (tiling.x, tiling.y, tiling.width, tiling.height),
+            (1450, 10, 2540, 1420)
+        );
+    }
+
+    #[test]
+    fn a_normal_launch_keeps_the_safety_checks() {
+        let without_permission = Manager::new(|| Observation {
+            permission: false,
+            ..observation()
+        });
+        without_permission.manage_at_launch(false, Ok(false), false);
+        assert_eq!(snapshot(&without_permission)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&without_permission)["loginManagementReason"],
+            "Window management needs Accessibility permission."
+        );
+
+        let competitor = Manager::new(|| Observation {
+            conflict: Some("yabai".into()),
+            ..observation()
+        });
+        competitor.manage_at_launch(false, Ok(true), true);
+        assert_eq!(snapshot(&competitor)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&competitor)["loginManagementReason"],
+            "Another window manager was running: yabai."
+        );
+
+        let active_recipe = Manager::new(observation);
+        active_recipe.recipe(true);
+        active_recipe.manage_at_launch(false, Ok(false), false);
+        assert_eq!(snapshot(&active_recipe)["ownership"], "disabled");
+        assert_eq!(
+            snapshot(&active_recipe)["loginManagementReason"],
+            "A Bench was running."
+        );
     }
 
     #[test]
@@ -2965,7 +3099,7 @@ mod tests {
         }));
         let obs = observed.clone();
         let manager = Manager::new(move || obs.lock().unwrap().clone());
-        manager.resume_at_login(true, Ok(true), true);
+        manager.manage_at_launch(true, Ok(true), true);
         assert_eq!(snapshot(&manager)["ownership"], "disabled");
         assert!(
             snapshot(&manager)["loginManagementReason"]
@@ -2984,7 +3118,7 @@ mod tests {
             conflict: Some("AeroSpace".into()),
             ..observation()
         });
-        competitor.resume_at_login(true, Ok(true), true);
+        competitor.manage_at_launch(true, Ok(true), true);
         assert_eq!(snapshot(&competitor)["ownership"], "disabled");
         assert!(
             snapshot(&competitor)["loginManagementReason"]
@@ -2995,7 +3129,7 @@ mod tests {
 
         let active_recipe = Manager::new(observation);
         active_recipe.recipe(true);
-        active_recipe.resume_at_login(true, Ok(true), true);
+        active_recipe.manage_at_launch(true, Ok(true), true);
         assert_eq!(snapshot(&active_recipe)["ownership"], "disabled");
         assert!(
             snapshot(&active_recipe)["loginManagementReason"]
@@ -3016,7 +3150,7 @@ mod tests {
         manager.state.lock().unwrap().isolation = Isolation::open(Ok(journal));
         assert!(snapshot(&manager)["recoveryError"].is_null());
 
-        manager.resume_at_login(true, Ok(true), true);
+        manager.manage_at_launch(true, Ok(true), true);
 
         assert_eq!(snapshot(&manager)["ownership"], "disabled");
         assert_eq!(snapshot(&manager)["deskMode"], "recoveryPending");
@@ -3028,7 +3162,7 @@ mod tests {
         );
         assert_eq!(
             snapshot(&manager)["loginManagementReason"],
-            "Workspace recovery was pending at login."
+            "Workspace recovery was pending."
         );
     }
 
@@ -6239,7 +6373,7 @@ mod tests {
             "shortcuts": { "direct": { "Alt+1": "workspace-switch 1" }, "service": { "J": "next" } }
         })))
         .unwrap();
-        keys.sync(&manager, &config, true).unwrap();
+        keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
         let clash = snapshot(&manager)["shortcutError"].clone();
         assert!(clash.as_str().unwrap().starts_with("Cannot register "));
         let bad_desk =
@@ -6286,14 +6420,17 @@ mod tests {
                 if action == Action::Reload {
                     // The loop first sees the same bad settings and then a fixed
                     // file without any further reload command.
-                    assert_eq!(keys.sync(&manager, &config, true), Err(reason.clone()));
+                    assert_eq!(
+                        keys.sync(&manager, &config, shortcuts::Scope::All),
+                        Err(reason.clone())
+                    );
                     assert_eq!(snapshot(&manager)["shortcutError"], reason);
                     config.shortcuts.direct.remove("J");
-                    keys.sync(&manager, &config, true).unwrap();
+                    keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
                     assert_eq!(snapshot(&manager)["shortcutError"], clash);
                 } else {
                     // Restoring direct keys says nothing about the failed service entry.
-                    keys.sync(&manager, &config, true).unwrap();
+                    keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
                     let status = snapshot(&manager);
                     let warning = status["shortcutError"].as_str().unwrap();
                     assert!(warning.starts_with(clash.as_str().unwrap()), "{warning}");
@@ -6305,7 +6442,7 @@ mod tests {
         keys.window_binding(&manager, Action::Service, &mut config, || unreachable!())
             .unwrap();
         keys.keys.cancel();
-        keys.sync(&manager, &config, true).unwrap();
+        keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
         assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
         assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
     }
@@ -6343,12 +6480,12 @@ mod tests {
         })))
         .unwrap();
         let log = folder.path().join("commands.jsonl");
-        keys.sync(&manager, &config, false).unwrap();
+        keys.sync(&manager, &config, shortcuts::Scope::Off).unwrap();
         assert!(!log.exists());
 
         registrar.refuse.set(true);
         for _ in 0..2 {
-            keys.sync(&manager, &config, true).unwrap();
+            keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
             assert!(snapshot(&manager)["shortcutError"].is_string());
         }
 
@@ -6360,10 +6497,10 @@ mod tests {
             "Alt+2".into(),
             crate::tiling::rules::ShortcutValue::Command("next".into()),
         );
-        keys.sync(&manager, &config, true).unwrap();
+        keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
         assert!(snapshot(&manager)["shortcutError"].is_string());
         config.shortcuts.direct.remove("Alt+2");
-        keys.sync(&manager, &config, true).unwrap();
+        keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
         assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
 
         let desk = crate::leader::shortcut::parse("Alt+1").unwrap();
@@ -6387,7 +6524,7 @@ mod tests {
         assert_eq!(snapshot(&manager)["shortcutError"], error);
         registrar.refuse.set(false);
         for _ in 0..2 {
-            keys.sync(&manager, &config, true).unwrap();
+            keys.sync(&manager, &config, shortcuts::Scope::All).unwrap();
             assert_eq!(snapshot(&manager)["shortcutError"], error);
         }
 
@@ -6397,7 +6534,7 @@ mod tests {
         assert_eq!(snapshot(&manager)["shortcutError"], Value::Null);
         assert_eq!(snapshot(&manager)["keyActionError"], Value::Null);
         for _ in 0..2 {
-            keys.sync(&manager, &config, false).unwrap();
+            keys.sync(&manager, &config, shortcuts::Scope::Off).unwrap();
         }
 
         let contents = std::fs::read_to_string(log).unwrap();

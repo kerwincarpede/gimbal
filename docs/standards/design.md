@@ -71,6 +71,16 @@ Motion answers something you did, then stops. At rest, nothing moves.
 - **Small and quick.** Prefer transform and opacity. Keep a move under 300 ms unless it is a deliberate moment, such as the mark landing.
 - **Reduced motion.** Under `prefers-reduced-motion`, `App.css` turns animations and transitions off everywhere; feature stylesheets set `transition: none` on what they animate.
 
+### How the Workspace bar moves
+
+The bar's motion comes from the active bar preset, not the app tokens, so users can tune it on the **Bar** page. `src/nimble/src/bar/motion.css` defines `--motion-fast`, `--motion-base` and `--motion-slow` as the studio's base durations times the preset's **Speed** (Default 1.5, so 1.5 times slower). **Bounce** sets the overshoot of `--motion-spring`, and **Stagger** the delay between capsules.
+
+- **Opening.** When the bar appears, capsules drop in one after another and the notch extension unrolls from the top edge. The preset's **Opening** switch turns this off.
+- **Hover and press.** A capsule settles half a point under the pointer; a pressed reading or Workspace shrinks slightly and springs back.
+- **Switching.** The current Workspace's marker glides to its new slot, through the notch when it crosses it, and settles with the spring. With **Notch sweep** on, a light runs along the notch the way the marker went.
+- **Panels.** With **Panels open** set to **From capsule**, a panel grows from the capsule that holds its reading; **Drop** keeps the plain drop. A panel that replaces another moves across from it, and a closing panel shrinks back into its capsule before the window lets it go.
+- Only transform, opacity and clip-path animate. Under Reduce motion every bar animation and transition is instant.
+
 ### How the mark moves
 
 | When | What it does |

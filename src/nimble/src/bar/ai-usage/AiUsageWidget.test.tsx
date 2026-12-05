@@ -44,12 +44,12 @@ it("turns amber below 30% or behind pace and red below 10%, as Rust says", async
   expect(button).toHaveTextContent("8%");
 });
 
-it("dims a stale ring and shows its age", async () => {
+it("dims a stale ring and gives its age only to screen readers", async () => {
   mockCommands({ ai_usage: () => usage({ summary: { ...usage().summary, stale: true, ageMinutes: 33 } }) });
   ring();
   const button = await screen.findByRole("button", { name: "AI usage: 64% left (Claude Weekly), 33 min old" });
   expect(button).toHaveAttribute("data-state", "stale");
-  expect(button).toHaveTextContent("33 min");
+  expect(button).not.toHaveTextContent("33 min");
 });
 
 it("says there is no reading", async () => {
@@ -82,12 +82,13 @@ it("shows each provider's mark and lowest balance in provider-id order By provid
   const button = await screen.findByRole("button", {
     name: "AI usage: Claude: 64% left (Weekly); Codex: no reading; Gemini: 35% left (Daily), 33 min old; zed: 8% left (Monthly)",
   });
-  expect(button).toHaveAttribute("title", button.getAttribute("aria-label"));
+  // Hover opens the panel, so no tooltip covers it.
+  expect(button).not.toHaveAttribute("title");
   const items = Array.from(button.querySelectorAll<HTMLElement>(".bar-ai-provider-balance"));
   expect(items.map((item) => item.dataset.provider)).toEqual(["claude", "codex", "gemini", "zed-ai"]);
   expect(items.map((item) => item.querySelector(".bar-ai-value")?.textContent)).toEqual(["64%", "—", "35%", "8%"]);
   expect(items.map((item) => item.dataset.state)).toEqual(["live", "none", "stale", "live"]);
-  expect(items[2]).toHaveTextContent("33 min");
+  expect(items[2]).not.toHaveTextContent("33 min");
   expect(items[0].querySelector("svg.bar-ai-mark")).not.toBeNull();
   // An unknown provider gets a monogram.
   expect(items[3].querySelector(".bar-ai-monogram")).toHaveTextContent("Z");

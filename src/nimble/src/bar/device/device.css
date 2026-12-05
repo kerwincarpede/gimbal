@@ -1,6 +1,11 @@
 .bar-device-widget { color: var(--bar-ink); }
-.bar-device-widget[aria-expanded="true"] { background: var(--surface); }
-.bar-device-date { color: var(--bar-ink-muted); }
+.bar-device-date { color: var(--bar-ink); }
+
+/* Readings use full ink; only the battery's state adds colour. */
+.bar-device-battery[data-power="full"] .bar-battery-level,
+.bar-device-battery[data-power="charging"] .bar-battery-level { fill: var(--good, #30d158); }
+.bar-device-battery[data-power="low"],
+.bar-device-battery[data-power="low"] .bar-battery-level { color: var(--bad, #ff453a); fill: var(--bad, #ff453a); }
 .bar-device-clock { gap: 8px; }
 .bar-device-icon { flex: none; width: 16px; height: 16px; }
 .bar-battery-icon { width: 19px; }
@@ -12,76 +17,3 @@
 .bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
 .bar-rail .bar-device-clock { font-size: 9px; }
 .bar-rail :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 12px; height: 12px; }
-
-/* Sized from the panel, so every layout draws the same panel. */
-.bar-device-detail { display: grid; gap: 10px; container-type: inline-size; }
-.bar-device-today { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.bar-device-time { font-size: clamp(22px, 11cqi, 44px); font-weight: 400; letter-spacing: -0.05em; }
-.bar-device-today-date { display: grid; gap: 5px; text-align: end; }
-.bar-device-today-date span { color: var(--bar-ink-muted); font-size: 12px; }
-.bar-device-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
-.bar-device-week time { display: grid; justify-items: center; gap: 7px; padding: 8px 2px; border-radius: 8px; }
-.bar-device-week time span { font: 500 10px/1 var(--bar-mono); text-transform: uppercase; color: var(--bar-ink-muted); }
-.bar-device-week time[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); }
-.bar-device-week time[aria-current] span { color: inherit; }
-
-.bar-device-month { display: grid; gap: 6px; }
-.bar-device-month-header { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 4px; }
-.bar-device-month-header h3 { margin: 0; font-size: 13px; font-weight: 600; text-align: center; }
-.bar-device-today-button { font-size: 11px; }
-.bar-device-today-button:disabled { opacity: 0.5; }
-.bar-device-month-fade { animation: bar-device-month-in 180ms var(--ease) both; }
-@keyframes bar-device-month-in { from { opacity: 0; } }
-.bar-device-month-grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: center; }
-.bar-device-month-grid th { padding-block: 4px; font: 500 10px/1 var(--bar-mono); text-transform: uppercase; color: var(--bar-ink-muted); }
-.bar-device-month-grid td { padding: 5px 0; border-radius: 6px; font-size: 12px; }
-.bar-device-month-grid td[data-outside] { color: var(--bar-ink-muted); opacity: 0.6; }
-.bar-device-month-grid td[aria-current] { background: var(--accent); color: var(--key-text, var(--bg)); font-weight: 650; }
-.bar-device-week-number { color: var(--bar-ink-muted); }
-@media (prefers-reduced-motion: reduce) {
-  .bar-device-month-fade { animation: none; }
-}
-
-.bar-device-card { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
-.bar-device-card-note { margin: 0; color: var(--bar-ink-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
-/* Not `.bar-device-battery`: that is also the bar's battery widget. */
-.bar-device-battery-card { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 14px; }
-.bar-device-battery-card .bar-device-icon { width: 42px; height: 28px; }
-.bar-device-charge { display: grid; gap: 4px; min-width: 0; }
-.bar-device-charge strong { font-size: 20px; font-weight: 500; }
-
-.bar-device-volume-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; align-items: center; gap: 9px; }
-.bar-device-volume-row strong { text-align: end; }
-.bar-device-volume-row .bar-device-mute { color: var(--bar-ink); background: var(--surface-2); }
-.bar-device-mute:disabled { color: var(--bar-ink-muted); }
-/* One step up from the resting tile, which sits on the card's --surface. */
-.workspace-bar[data-hover] .bar-device-volume-row .bar-device-mute:hover:not(:disabled) {
-  background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-2);
-}
-.bar-device-volume-row input[type="range"]::-webkit-slider-runnable-track {
-  background: linear-gradient(var(--accent), var(--accent)) 0 / var(--p) 100% no-repeat, var(--sunk);
-}
-.bar-device-volume-row input[type="range"]::-webkit-slider-thumb {
-  width: 14px;
-  height: 14px;
-  margin-top: -4px;
-  border: none;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: none;
-}
-.bar-device-error { margin: 0; color: var(--bad); line-height: 1.25; }
-
-.bar-device-awake { display: flex; align-items: center; gap: 6px; padding-inline: 4px; }
-.bar-device-awake svg { color: var(--signal); }
-.bar-device-awake-stop { display: flex; align-items: center; gap: 6px; flex: none; margin-inline-start: auto; }
-.bar-device-facts { display: grid; gap: 0; margin: 0; padding: 4px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
-.bar-device-facts > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 12px; }
-.bar-device-facts > div + div { border-top: 1px solid var(--line); }
-.bar-device-facts dt { color: var(--bar-ink-muted); }
-.bar-device-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
-.bar-device-facts dd[data-condition="serviceRecommended"] { color: var(--warn); }
-.bar-device-outputs ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.bar-device-output { display: flex; width: 100%; justify-content: flex-start; gap: 8px; color: var(--bar-ink); }
-.bar-device-output span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
-.bar-device-output[aria-pressed="true"] { background: var(--surface-2); }

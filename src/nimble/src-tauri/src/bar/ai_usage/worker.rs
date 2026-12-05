@@ -76,6 +76,7 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
     let mut has_providers = false;
     let mut next_tick = Instant::now() + TICK;
     let mut message = Ok(Message::Settings);
+    shared.state.lock().unwrap().restore(load_saved(app));
     loop {
         let now = Instant::now();
         let unix = unix_now();
@@ -86,14 +87,35 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
                 has_providers = !settings.providers.is_empty();
                 interval = Duration::from_secs(u64::from(settings.interval_minutes) * 60);
                 schedule.configure(&settings.providers);
-                changes.include(shared.state.lock().unwrap().configure(&settings, unix));
+                let mut state = shared.state.lock().unwrap();
+                changes.include(state.configure(&settings, unix));
+                // A reading saved before a restart counts as checked then.
+                for &id in &settings.providers {
+                    if let Some(at) = state.checked_at(id.id())
+                        && let Ok(age) = u64::try_from(unix - at)
+                        && let Some(checked) = now.checked_sub(Duration::from_secs(age))
+                    {
+                        schedule.checked_before(id, checked);
+                    }
+                }
+                drop(state);
                 Trigger::Interval
             }
             Ok(Message::Panel) => Trigger::Panel,
             Ok(Message::Refresh) => Trigger::Refresh,
             Ok(Message::Checked(job, result)) => {
-                if schedule.finish(job, now) {
-                    changes.include(shared.state.lock().unwrap().checked(job.0, result, unix));
+                let limited = matches!(result, Err(Error::RateLimited));
+                let succeeded = result.is_ok();
+                if schedule.finish(job, limited, now) {
+                    let retry = schedule.resting_until(job.0).map(|until| {
+                        unix + until.saturating_duration_since(now).as_secs().cast_signed()
+                    });
+                    let mut state = shared.state.lock().unwrap();
+                    changes.include(state.checked(job.0, result, unix));
+                    changes.include(state.set_retry(job.0, retry, unix));
+                    if succeeded {
+                        save(app, &state.saved());
+                    }
                 }
                 Trigger::Interval
             }
@@ -123,12 +145,67 @@ fn run(app: &AppHandle, shared: &Shared, inbox: &Receiver<Message>) {
     }
 }
 
+/// Where the last good readings are kept between runs: percentages, reset
+/// times and plan names only, never a credential.
+fn saved_path(app: &AppHandle) -> std::path::PathBuf {
+    app.state::<crate::runtime::RuntimeState>()
+        .data_folder()
+        .join("ai-usage.json")
+}
+
+fn load_saved(app: &AppHandle) -> super::model::Readings {
+    std::fs::read(saved_path(app))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Saves the readings through a temporary file, so a crash never leaves half a file.
+fn save(app: &AppHandle, readings: &super::model::Readings) {
+    let path = saved_path(app);
+    let temporary = path.with_extension("json.tmp");
+    let Ok(bytes) = serde_json::to_vec(readings) else {
+        return;
+    };
+    if std::fs::write(&temporary, bytes).is_ok() {
+        let _ = std::fs::rename(&temporary, &path);
+    }
+}
+
+/// The longest a provider check may run before the panel stops waiting for it.
+const CHECK_LIMIT: Duration = Duration::from_secs(45);
+
+/// Waits for a check's answer for at most `limit`. A check that never answers
+/// is reported as timed out, so the schedule can clear it and run again; a
+/// check whose thread vanished without answering is unavailable.
+fn wait_for_check(
+    finished: &Receiver<Result<Reading, Error>>,
+    limit: Duration,
+) -> Result<Reading, Error> {
+    match finished.recv_timeout(limit) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err(Error::TimedOut),
+        Err(RecvTimeoutError::Disconnected) => Err(Error::Unavailable),
+    }
+}
+
 fn start_check(shared: &Shared, job: Job) {
     let sender = shared.messages.clone();
     if std::thread::Builder::new()
         .name(format!("bar-ai-{}", job.0.id()))
         .spawn(move || {
-            let result = providers::check(job.0);
+            // A hung check must still end, or Refresh would read "Checking…"
+            // for good. The check runs on its own thread, which is left to
+            // finish by itself after the limit. A panic is not caught: the
+            // release build aborts on panic, so a check must not panic.
+            let (done, finished) = channel();
+            let id = job.0;
+            let _ = std::thread::Builder::new()
+                .name(format!("bar-ai-{}-check", id.id()))
+                .spawn(move || {
+                    let _ = done.send(providers::check(id));
+                });
+            let result = wait_for_check(&finished, CHECK_LIMIT);
             let _ = sender.send(Message::Checked(job, result));
         })
         .is_err()
@@ -167,6 +244,11 @@ pub(in crate::bar) fn set_visible(app: &AppHandle, visible: bool) {
     }
 }
 
+/// Whether the user added any provider to check.
+pub(in crate::bar) fn configured(app: &AppHandle) -> bool {
+    !settings(app).providers.is_empty()
+}
+
 /// Whether a display shows the opt-in AI usage widget.
 pub(in crate::bar) fn shows_widget(display: &crate::bar::Display) -> bool {
     display
@@ -189,6 +271,11 @@ pub(super) fn current(app: &AppHandle, label: &str) -> Usage {
     shared(app).state.lock().unwrap().usage(detail)
 }
 
+/// The cached state with every provider's readings, without checking anything.
+pub(super) fn current_with_providers(app: &AppHandle) -> Usage {
+    shared(app).state.lock().unwrap().usage(true)
+}
+
 /// Sends a bar its cached state.
 pub(in crate::bar) fn send_current(app: &AppHandle, label: &str) {
     send(app, label, &current(app, label));
@@ -206,4 +293,44 @@ pub(super) fn refresh(app: &AppHandle) -> Result<(), String> {
         .messages
         .send(Message::Refresh)
         .map_err(|_| "Could not start the AI usage check.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bar::ai_usage::ProviderId;
+
+    #[test]
+    fn a_check_that_never_answers_times_out_and_frees_its_provider() {
+        // The sender stays alive and silent, as a hung check does.
+        let (_hung, finished) = channel::<Result<Reading, Error>>();
+        let result = wait_for_check(&finished, Duration::from_millis(10));
+        assert!(matches!(result, Err(Error::TimedOut)));
+
+        let mut schedule = Schedule::default();
+        schedule.configure(&[ProviderId::Claude]);
+        let now = Instant::now();
+        let jobs = schedule.start(Trigger::Refresh, true, Duration::from_secs(300), now);
+        assert_eq!(jobs.len(), 1);
+        assert!(schedule.running());
+        // The timed-out result finishes the job, so Refresh stops reading "Checking…".
+        assert!(schedule.finish(jobs[0], false, now));
+        assert!(!schedule.running());
+    }
+
+    #[test]
+    fn a_check_that_vanishes_is_unavailable_and_an_answer_passes_through() {
+        let (gone, finished) = channel::<Result<Reading, Error>>();
+        drop(gone);
+        assert!(matches!(
+            wait_for_check(&finished, Duration::from_secs(1)),
+            Err(Error::Unavailable)
+        ));
+        let (answer, finished) = channel::<Result<Reading, Error>>();
+        answer.send(Err(Error::SignIn)).unwrap();
+        assert!(matches!(
+            wait_for_check(&finished, Duration::from_secs(1)),
+            Err(Error::SignIn)
+        ));
+    }
 }

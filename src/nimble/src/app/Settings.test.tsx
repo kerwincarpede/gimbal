@@ -272,10 +272,10 @@ describe("Settings", () => {
       ]);
     });
 
-    it("says why management stayed off at the last login", async () => {
-      backend({ loginReason: "Another window manager was running at login: AeroSpace." });
+    it("says why management stayed off when Nimble started", async () => {
+      backend({ loginReason: "Another window manager was running: AeroSpace." });
       settings({ platform: "macos" });
-      expect(await screen.findByText(/At the last login, management stayed off\. Another window manager was running at login: AeroSpace\./))
+      expect(await screen.findByText(/Management stayed off when Nimble started\. Another window manager was running: AeroSpace\./))
         .toBeInTheDocument();
     });
 

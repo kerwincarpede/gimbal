@@ -6,6 +6,7 @@ mod audio;
 mod awake;
 #[cfg(target_os = "macos")]
 mod clock;
+mod history;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -148,6 +149,20 @@ pub(crate) fn set_audio_output(window: tauri::WebviewWindow, output_id: u32) -> 
     {
         let _ = (window, output_id);
         Err(UNSUPPORTED.into())
+    }
+}
+
+/// The last 12 hours of battery charge, sampled every 30 minutes, for the Battery panel.
+#[tauri::command]
+pub(crate) fn battery_history(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<history::BatterySample>, String> {
+    #[cfg(target_os = "macos")]
+    return macos::with_bar(&window, |app| Ok(macos::battery_history(app)));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+        Ok(Vec::new())
     }
 }
 
