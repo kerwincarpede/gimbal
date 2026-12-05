@@ -72,6 +72,11 @@ impl Panels {
         self.0.get(label)
     }
 
+    /// The open panel, only when it is still the one from `session`.
+    pub fn get_session(&self, label: &str, session: u64) -> Option<&OpenPanel> {
+        self.get(label).filter(|panel| panel.session == session)
+    }
+
     pub fn open(&mut self, label: &str, panel: OpenPanel) {
         self.0.insert(label.to_owned(), panel);
     }
@@ -130,17 +135,23 @@ pub(crate) async fn bar_panel_open(window: WebviewWindow, id: PanelId) -> Result
     }
 }
 
-/// Sizes the caller's open detail to its content's height, in points.
+/// Sizes the caller's open detail to its content's height, in points. The
+/// request names the panel's session, so one from a panel that has since been
+/// replaced cannot resize its successor.
 #[tauri::command]
-pub(crate) async fn bar_panel_fit(window: WebviewWindow, height: f64) -> Result<(), String> {
+pub(crate) async fn bar_panel_fit(
+    window: WebviewWindow,
+    session: u64,
+    height: f64,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         use tauri::Manager;
-        super::macos::fit_detail(window.app_handle(), window.label(), height)
+        super::macos::fit_detail(window.app_handle(), window.label(), session, height)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, height);
+        let _ = (window, session, height);
         Err("The Workspace bar is only available on macOS.".into())
     }
 }
@@ -199,6 +210,18 @@ mod tests {
         panels.open("local", panel(3));
         assert!(!panels.update("local", 1, &overview));
         assert!(panels.update("local", 3, &overview));
+    }
+
+    #[test]
+    fn a_fit_from_an_old_session_finds_no_open_panel() {
+        let mut panels = Panels::default();
+        panels.open("local", panel(1));
+        assert!(panels.get_session("local", 1).is_some());
+        // The panel was replaced; a late fit from session 1 must not resize it.
+        panels.open("local", panel(2));
+        assert!(panels.get_session("local", 1).is_none());
+        assert!(panels.get_session("local", 2).is_some());
+        assert!(panels.get_session("other", 2).is_none());
     }
 
     #[test]

@@ -18,4 +18,3 @@
 .bar-rail .bar-device-widget { font-size: 10px; gap: 1px; }
 .bar-rail .bar-device-clock { font-size: 9px; }
 .bar-rail :is(.bar-device-widget, .bar-device-cup) .bar-device-icon { width: 12px; height: 12px; }
-

@@ -58,7 +58,7 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   const element = useRef<HTMLElement>(null);
   const title_ = useRef<HTMLHeadingElement>(null);
   const entry = panels[panel.id];
-  const { width, height, inset, lastStart } = panel;
+  const { width, height, inset, lastStart, session } = panel;
 
   useLayoutEffect(() => {
     const host = element.current;
@@ -117,14 +117,14 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
       const natural = 1 + Math.ceil(content.offsetHeight + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0));
       if (natural !== last) {
         last = natural;
-        void barPanelFit(natural).catch(() => {});
+        void barPanelFit(session, natural).catch(() => {});
       }
     };
     const observer = new ResizeObserver(fit);
     observer.observe(content);
     fit();
     return () => observer.disconnect();
-  }, [fits]);
+  }, [fits, session]);
 
   const title = { id: titleId, ref: title_, focusable: takesFocus };
   return (

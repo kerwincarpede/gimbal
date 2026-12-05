@@ -1557,20 +1557,28 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
 
 /// Sizes the open detail's window to the content the page measured, within
 /// the display. Nothing happens when no detail is open or the size is the same.
-pub(super) fn fit_detail(app: &AppHandle, label: &str, height: f64) -> Result<(), String> {
+pub(super) fn fit_detail(
+    app: &AppHandle,
+    label: &str,
+    session: u64,
+    height: f64,
+) -> Result<(), String> {
     if !height.is_finite() {
         return Err("The panel height must be a number.".into());
     }
     let handle = app.clone();
     let label = label.to_owned();
-    on_main(app, move |_| fit_open_detail(&handle, &label, height))?
+    on_main(app, move |_| {
+        fit_open_detail(&handle, &label, session, height)
+    })?
 }
 
-fn fit_open_detail(app: &AppHandle, label: &str, height: f64) -> Result<(), String> {
+fn fit_open_detail(app: &AppHandle, label: &str, session: u64, height: f64) -> Result<(), String> {
     let state = app.state::<State>();
     let (layout, open, rows) = {
         let registry = state.registry.lock().unwrap();
-        let Some(open) = registry.details.get(label).cloned() else {
+        let Some(open) = registry.details.get_session(label, session).cloned() else {
+            // No detail is open, or a newer one replaced the sender.
             return Ok(());
         };
         let Some(panel) = registry.panels.get(label) else {
