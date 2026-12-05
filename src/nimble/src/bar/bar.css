@@ -75,11 +75,7 @@
 
 .bar-cap:empty { display: none; }
 
-/* Panels follow the theme: black, or a tinted pane over native glass. */
-.workspace-bar[data-bar-theme="glass"] .bar-panel {
-  background: rgb(var(--glass-rgb) / var(--panel-tint, 0.2));
-  color: var(--bar-ink);
-}
+/* Panels follow the theme: see panels/panels.css. */
 
 /* A panel floats 6 points under the capsules, as detail_frame in macos.rs expects. */
 .bar-capsules .bar-panel { inset-block-start: calc(var(--cap-inset, 4px) + var(--cap-h, 32px) + var(--panel-gap)); }

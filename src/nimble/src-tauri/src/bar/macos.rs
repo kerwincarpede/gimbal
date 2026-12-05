@@ -223,6 +223,8 @@ struct Panel {
     appearance: Option<u64>,
     fold: Fold,
     shown: bool,
+    /// Transparent room under the capsule row, where clicks pass through.
+    shadow_room: f64,
 }
 
 thread_local! {
@@ -909,6 +911,11 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             panel.closed_frame = Some(fitted);
             panel.visible_frame = Some(visible);
             panel.wing_limit = wing_limit;
+            panel.shadow_room = if panel_state.display.layout == Layout::Capsules.name() {
+                layout::SHADOW_BELOW
+            } else {
+                0.0
+            };
             if shown {
                 let target = if !changed && !geometry_changed {
                     panel.frame.unwrap_or(fitted)
@@ -954,7 +961,13 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
         desktop.parked = parked;
     });
     MENU_BAR_HIDES.set(settings::menu_bar_auto_hide());
-    watch_pointer(MENU_BAR_HIDES.get() && !displays.is_empty());
+    let shadow_rooms = DESKTOP.with_borrow(|desktop| {
+        desktop
+            .panels
+            .values()
+            .any(|panel| panel.shadow_room > 0.0 && panel.shown)
+    });
+    watch_pointer((MENU_BAR_HIDES.get() && !displays.is_empty()) || shadow_rooms);
     DISPLAYS.replace(displays);
     set_levels();
     update_reservations(app);
@@ -1013,6 +1026,10 @@ fn watch_pointer(watch: bool) {
 /// pointer reveals it, and back above once it leaves.
 fn pointer_moved() {
     let location = NSEvent::mouseLocation();
+    pass_clicks_through_shadow_room((location.x, location.y));
+    if !MENU_BAR_HIDES.get() {
+        return;
+    }
     let Some(next) = DISPLAYS.with(|displays| {
         let displays = displays.try_borrow().ok()?;
         let current = ASIDE.with_borrow(Clone::clone);
@@ -1030,6 +1047,31 @@ fn pointer_moved() {
     };
     ASIDE.replace(next);
     set_levels();
+}
+
+/// Lets clicks in the transparent shadow room under a capsule row reach the
+/// windows beneath. The room is only passthrough while the bar is closed at
+/// its resting frame; an open panel owns the whole window.
+fn pass_clicks_through_shadow_room(pointer: (f64, f64)) {
+    DESKTOP.with(|desktop| {
+        let Ok(desktop) = desktop.try_borrow() else {
+            return;
+        };
+        for panel in desktop.panels.values() {
+            if panel.shadow_room <= 0.0 || !panel.shown || panel.fold.pending() {
+                continue;
+            }
+            let (Some(window), Some(closed)) = (native(&panel.window), panel.closed_frame) else {
+                continue;
+            };
+            let resting = window.frame() == closed;
+            let pass =
+                resting && layout::in_shadow_room(to_frame(closed), panel.shadow_room, pointer);
+            if window.ignoresMouseEvents() != pass {
+                window.setIgnoresMouseEvents(pass);
+            }
+        }
+    });
 }
 
 /// Puts each bar above the menu bar's window, or under it while macOS shows
@@ -1085,6 +1127,7 @@ fn create_panel(app: &AppHandle, label: &str) -> Option<Panel> {
             appearance: None,
             fold: Fold::default(),
             shown: false,
+            shadow_room: 0.0,
         });
     }
     remove_panel_state(app, label);
@@ -1243,6 +1286,10 @@ fn update_panel(panel: &mut Panel, frame: NSRect) {
     if frame_stale(panel.frame, window.frame(), frame) {
         window.setFrame_display(frame, true);
         panel.frame = Some(frame);
+        // A new frame takes clicks again until the pointer says otherwise.
+        if panel.shadow_room > 0.0 && window.ignoresMouseEvents() {
+            window.setIgnoresMouseEvents(false);
+        }
     }
     if !panel.shown {
         window.orderFrontRegardless();
@@ -1478,7 +1525,8 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             let panel = desktop.panels.get_mut(label)?;
             let closed = panel.closed_frame?;
             let visible = panel.visible_frame?;
-            let (frame, detail) = detail_frame(closed, visible, layout, id, session, row_count);
+            let (frame, detail) =
+                detail_frame(closed, visible, layout, id, session, row_count, None);
             let window = native(&panel.window)?;
             KEYABLE.store(true, Ordering::Relaxed);
             window.makeKeyWindow();
@@ -1507,6 +1555,66 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
     Ok(())
 }
 
+/// Sizes the open detail's window to the content the page measured, within
+/// the display. Nothing happens when no detail is open or the size is the same.
+pub(super) fn fit_detail(app: &AppHandle, label: &str, height: f64) -> Result<(), String> {
+    if !height.is_finite() {
+        return Err("The panel height must be a number.".into());
+    }
+    let handle = app.clone();
+    let label = label.to_owned();
+    on_main(app, move |_| fit_open_detail(&handle, &label, height))?
+}
+
+fn fit_open_detail(app: &AppHandle, label: &str, height: f64) -> Result<(), String> {
+    let state = app.state::<State>();
+    let (layout, open, rows) = {
+        let registry = state.registry.lock().unwrap();
+        let Some(open) = registry.details.get(label).cloned() else {
+            return Ok(());
+        };
+        let Some(panel) = registry.panels.get(label) else {
+            return Ok(());
+        };
+        let rows = registry
+            .workspaces
+            .rows
+            .iter()
+            .map(|row| row.display_id.as_deref())
+            .collect::<BTreeSet<_>>()
+            .len();
+        (
+            Layout::from_name(panel.display.layout).unwrap_or(Layout::Full),
+            open,
+            rows,
+        )
+    };
+    let detail = DESKTOP.with_borrow_mut(|desktop| {
+        let panel = desktop.panels.get_mut(label)?;
+        let closed = panel.closed_frame?;
+        let visible = panel.visible_frame?;
+        let (frame, detail) = detail_frame(
+            closed,
+            visible,
+            layout,
+            open.id,
+            open.session,
+            rows,
+            Some(height),
+        );
+        if detail == open {
+            return None;
+        }
+        update_panel(panel, frame);
+        Some(detail)
+    });
+    if let Some(detail) = detail {
+        commit_detail(&state.registry, label, detail, |_| {});
+        emit_snapshot(app, label);
+    }
+    Ok(())
+}
+
 fn commit_detail(
     registry: &Mutex<Registry>,
     label: &str,
@@ -1530,6 +1638,14 @@ const PANEL_GAP: f64 = 6.0;
 /// where the window ends on screen. Panel sizes and positions exclude it.
 const SHADOW_MARGIN: f64 = 24.0;
 
+/// How far from a display's side edge a panel stays, so it never sits flush
+/// against the screen. A wing or notch tab keeps `SHADOW_MARGIN` instead.
+const PANEL_EDGE: f64 = 10.0;
+
+/// The height a detail panel's window starts with, before the page reports
+/// the content's own. The display clamps it.
+const INITIAL_PANEL_HEIGHT: f64 = 640.0;
+
 /// Extends the native bar along its inner edge and supplies the usable
 /// extent of the detail to its page. The bar keeps its original reservation.
 fn detail_frame(
@@ -1539,7 +1655,19 @@ fn detail_frame(
     id: PanelId,
     session: u64,
     rows: usize,
+    fit: Option<f64>,
 ) -> (NSRect, OpenPanel) {
+    // Capsule bars keep transparent shadow room under their row; the panel
+    // hangs from the row itself.
+    let room = if layout == Layout::Capsules {
+        layout::SHADOW_BELOW.min(closed.size.height)
+    } else {
+        0.0
+    };
+    let closed = NSRect::new(
+        NSPoint::new(closed.origin.x, closed.origin.y + room),
+        NSSize::new(closed.size.width, closed.size.height - room),
+    );
     // Match the overview's web layout: panel title and padding, then space
     // for each display heading, cards (including wrapped badges), row gap
     // and a non-overlay horizontal scrollbar. Beyond two rows, scroll in
@@ -1557,12 +1685,18 @@ fn detail_frame(
             720.0,
             OVERVIEW_CHROME + rows.clamp(1, MAX_DISPLAY_ROWS) as f64 * OVERVIEW_ROW,
         ),
-        PanelId::Cpu => (400.0, 520.0),
-        PanelId::Memory => (400.0, 540.0),
-        PanelId::AiUsage => (420.0, 520.0),
-        PanelId::Battery => (340.0, 300.0),
-        PanelId::Volume => (340.0, 280.0),
-        PanelId::Clock => (340.0, 400.0),
+        // Widths are the studio's. The page reports each panel's own height
+        // once it has drawn, so these start tall and shrink to fit.
+        PanelId::Cpu => (380.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Memory => (380.0, INITIAL_PANEL_HEIGHT),
+        PanelId::AiUsage => (400.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Battery => (340.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Volume => (320.0, INITIAL_PANEL_HEIGHT),
+        PanelId::Clock => (312.0, INITIAL_PANEL_HEIGHT),
+    };
+    let desired_height = match (id, fit) {
+        (PanelId::Overview, _) | (_, None) => desired_height,
+        (_, Some(height)) => height.max(1.0),
     };
     let mut frame = closed;
     let (width, height, inset, last_start) = if layout.is_rail() {
@@ -1591,7 +1725,7 @@ fn detail_frame(
         // or a notch tab window can end beside the panel and needs room for
         // its shadow. Both grow around their centre.
         let centred = matches!(layout, Layout::CentreWing | Layout::NotchTab);
-        let side = if centred { SHADOW_MARGIN } else { 0.0 };
+        let side = if centred { SHADOW_MARGIN } else { PANEL_EDGE };
         let width = if centred {
             let centre = origin.x + closed.size.width / 2.0;
             let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
@@ -2177,6 +2311,7 @@ mod tests {
             PanelId::Memory,
             1,
             0,
+            None,
         );
         let mut registry = Registry {
             panels: BTreeMap::from([(open.clone(), open_bar), ordinary, hidden.clone()]),
@@ -2210,6 +2345,7 @@ mod tests {
             PanelId::AiUsage,
             1,
             0,
+            None,
         );
         let mut registry = Registry {
             panels: BTreeMap::from([
@@ -2319,7 +2455,8 @@ mod tests {
     fn detail_frames_grow_inward_and_keep_clear_of_the_dock() {
         let visible = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(1432.0, 900.0));
         let top = rect(0.0, 950.0);
-        let (frame, panel) = detail_frame(top, visible, Layout::Capsules, PanelId::Overview, 1, 2);
+        let (frame, panel) =
+            detail_frame(top, visible, Layout::Full, PanelId::Overview, 1, 2, None);
         assert_eq!(frame.origin.y + frame.size.height, 982.0);
         // The window reaches past the panel's bottom by the shadow's reach.
         assert_eq!(
@@ -2328,11 +2465,77 @@ mod tests {
         );
         assert_eq!(frame.size.width, top.size.width);
         assert_eq!(panel.inset, 80.0);
-        assert_eq!(panel.last_start, 792.0);
+        // A bar that spans the display keeps its panel off the right edge too.
+        assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
+
+        // A capsule bar's window keeps shadow room under its row; the panel
+        // hangs from the row and keeps clear of the display's side edges.
+        let capsules = NSRect::new(
+            NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
+            NSSize::new(1512.0, 32.0 + layout::SHADOW_BELOW),
+        );
+        let flush = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1512.0, 982.0));
+        let (frame, panel) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::AiUsage,
+            1,
+            0,
+            None,
+        );
+        assert_eq!(frame.origin.y + frame.size.height, 982.0);
+        assert_eq!(
+            frame.size.height,
+            32.0 + PANEL_GAP + panel.height + SHADOW_MARGIN
+        );
+        assert_eq!(panel.width, 400.0);
+        assert_eq!(panel.inset, PANEL_EDGE);
+        assert_eq!(panel.last_start, 1512.0 - PANEL_EDGE - panel.width);
+
+        // The page's measured height replaces the starting one, within the display.
+        let (_, fitted) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Battery,
+            1,
+            0,
+            Some(280.0),
+        );
+        assert_eq!(fitted.height, 280.0);
+        let (_, tall) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Battery,
+            1,
+            0,
+            Some(5_000.0),
+        );
+        assert_eq!(tall.height, 950.0 - PANEL_GAP - SHADOW_MARGIN);
+        let (_, overview) = detail_frame(
+            capsules,
+            flush,
+            Layout::Capsules,
+            PanelId::Overview,
+            1,
+            2,
+            Some(90.0),
+        );
+        assert_ne!(overview.height, 90.0);
 
         let left = NSRect::new(NSPoint::new(80.0, 50.0), NSSize::new(48.0, 932.0));
         let right = NSRect::new(NSPoint::new(1464.0, 50.0), left.size);
-        let (frame, panel) = detail_frame(left, visible, Layout::RailLeft, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            left,
+            visible,
+            Layout::RailLeft,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin, left.origin);
         assert_eq!(
             frame.size.width,
@@ -2345,8 +2548,15 @@ mod tests {
             panel.last_start + panel.height + SHADOW_MARGIN,
             left.size.height
         );
-        let (frame, panel) =
-            detail_frame(right, visible, Layout::RailRight, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            right,
+            visible,
+            Layout::RailRight,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin.x + frame.size.width, 1512.0);
         assert_eq!(
             frame.origin.x,
@@ -2359,7 +2569,15 @@ mod tests {
     fn a_notch_tab_panel_grows_around_the_tab_with_room_for_its_shadow() {
         let tab = NSRect::new(NSPoint::new(486.0, 938.0), NSSize::new(540.0, 44.0));
         let visible = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
-        let (frame, panel) = detail_frame(tab, visible, Layout::NotchTab, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            tab,
+            visible,
+            Layout::NotchTab,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         // The overview gets its full 720 points, not the tab's 540.
         assert_eq!(panel.width, 720.0);
         assert_eq!(frame.size.width, 720.0 + 2.0 * SHADOW_MARGIN);
@@ -2371,8 +2589,15 @@ mod tests {
     fn a_centre_wing_panel_grows_around_the_same_centre_and_stops_at_the_dock() {
         let wing = NSRect::new(NSPoint::new(400.0, 950.0), NSSize::new(200.0, 32.0));
         let visible = NSRect::new(NSPoint::new(180.0, 520.0), NSSize::new(820.0, 430.0));
-        let (frame, panel) =
-            detail_frame(wing, visible, Layout::CentreWing, PanelId::Overview, 1, 2);
+        let (frame, panel) = detail_frame(
+            wing,
+            visible,
+            Layout::CentreWing,
+            PanelId::Overview,
+            1,
+            2,
+            None,
+        );
         assert_eq!(frame.origin, NSPoint::new(180.0, 520.0));
         assert_eq!(frame.size, NSSize::new(640.0, 462.0));
         assert_eq!(panel.width, 640.0 - 2.0 * SHADOW_MARGIN);
@@ -2405,16 +2630,24 @@ mod tests {
                         NSPoint::new(x, visible.origin.y),
                         NSSize::new(48.0, 982.0 - visible.origin.y),
                     )
+                } else if layout == Layout::Capsules {
+                    // The window keeps shadow room under the row.
+                    NSRect::new(
+                        NSPoint::new(0.0, 950.0 - layout::SHADOW_BELOW),
+                        NSSize::new(1512.0, layout::BAR_HEIGHT + layout::SHADOW_BELOW),
+                    )
                 } else {
                     rect(0.0, 950.0)
                 }
             };
-            let (frame, one) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1);
+            let (frame, one) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 1, None);
             let (expanded, two) =
-                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2);
-            let (_, many) = detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8);
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 2, None);
+            let (_, many) =
+                detail_frame(closed(roomy), roomy, layout, PanelId::Overview, 1, 8, None);
             let (limited, constrained) =
-                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2);
+                detail_frame(closed(short), short, layout, PanelId::Overview, 1, 2, None);
             assert_eq!(one.height, 272.0);
             assert_eq!(two.height, 480.0);
             assert_eq!(many.height, two.height);

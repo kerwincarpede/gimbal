@@ -36,7 +36,7 @@ beforeEach(() => mockWindows("bar-local"));
 
 it.each([
   { layout: "capsules", slot: ".bar-trailing", name: /^Clock:/, id: "clock", title: "Clock" },
-  { layout: "full", slot: ".bar-trailing", name: /^Volume:/, id: "volume", title: "Volume" },
+  { layout: "full", slot: ".bar-trailing", name: /^Volume:/, id: "volume", title: "Sound" },
   { layout: "rail-left", slot: ".bar-rail-bottom", name: /^Battery:/, id: "battery", title: "Battery" },
   { layout: "rail-right", slot: ".bar-rail-bottom", name: /^Clock:/, id: "clock", title: "Clock" },
 ] as const)("opens the $title panel from its reading in the $layout layout", async ({ layout, slot, name, id, title }) => {
@@ -64,7 +64,7 @@ it.each([
     expect(within(calendar).getByRole("cell", { current: "date" })).toHaveTextContent("3");
     expect(dialog).not.toHaveTextContent("Output");
   } else if (id === "volume") {
-    expect(dialog).toHaveTextContent("Output · MacBook Pro Speakers");
+    expect(within(dialog).getByRole("heading", { name: "Sound" }).parentElement).toHaveTextContent("SoundMacBook Pro Speakers");
     expect(within(dialog).getByRole("slider", { name: "Volume" })).toHaveFocus();
     expect(within(dialog).queryByRole("region", { name: "Battery" })).not.toBeInTheDocument();
   } else {
@@ -197,7 +197,7 @@ it("moves the date to the panel on a narrow display and omits a missing battery"
   expect(screen.queryByText(clockDate(reading.clock))).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Battery:/ })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Volume unavailable" })).toBeInTheDocument();
-  const dialog = screen.getByRole("dialog", { name: "Volume" });
+  const dialog = screen.getByRole("dialog", { name: "Sound" });
   expect(within(dialog).queryByRole("region", { name: "Battery" })).not.toBeInTheDocument();
   expect(within(dialog).getByRole("slider", { name: "Volume" })).toBeDisabled();
   expect(within(dialog).getByRole("button", { name: "Mute" })).toBeDisabled();
@@ -468,7 +468,6 @@ it("keeps the bar and panel battery summaries together across power sources", as
     expect(screen.getByRole("button", { name: `Battery: 100%. ${status}` })).toBeInTheDocument();
     expect(card).toHaveTextContent(`100%${status}`);
   }
-  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
 });
 
 it("drops a hover the pointer left without a leave event once the panel closes", async () => {
@@ -502,7 +501,6 @@ it("keeps the panel's battery card class off the bar's battery widget", async ()
   // loads no CSS, so this guards the class the rule depends on.
   expect(card).toHaveClass("bar-device-battery-card");
   expect(widget).not.toHaveClass("bar-device-battery-card");
-  expect(card.querySelector(".bar-device-icon")).not.toBeNull();
 });
 
 it("shows unavailable readings in the Battery and Clock panels", async () => {
@@ -548,16 +546,19 @@ it("pages the Clock panel between months with ISO week numbers across the year",
   expect(today).toBeDisabled();
 });
 
-it("numbers ISO weeks and starts the month grid on the system's first weekday", () => {
+it("numbers ISO weeks and starts every month grid on Monday, whatever the system's first weekday", () => {
   expect(isoWeek(new Date(Date.UTC(2021, 0, 3)))).toBe(53);
   expect(isoWeek(new Date(Date.UTC(2021, 0, 4)))).toBe(1);
   expect(isoWeek(new Date(Date.UTC(2024, 11, 30)))).toBe(1);
   const sunday = monthCalendar({ ...reading.clock, firstWeekday: 0 });
-  expect(sunday.weeks[0].days[0].day).toBe("29");
+  expect(sunday.weeks[0].days[0].day).toBe("30");
   expect(sunday.weeks[0].days[0].inMonth).toBe(false);
   const last = sunday.weeks[sunday.weeks.length - 1].days;
   expect(sunday.weeks).toHaveLength(6);
-  expect(last[last.length - 1].day).toBe("9");
+  expect(last[last.length - 1].day).toBe("10");
+  // Each row is one ISO week, so the Sunday that ends a week keeps its number.
+  expect(sunday.weeks.map((week) => week.number)).toEqual([49, 50, 51, 52, 53, 1]);
+  expect(monthCalendar(reading.clock).weekdays.map((day) => day.slice(0, 2))).toEqual(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
 });
 
 it("reads battery health once when the Battery panel opens and shows the power source", async () => {
@@ -565,19 +566,23 @@ it("reads battery health once when the Battery panel opens and shows the power s
   const calls = mockCommands({
     bar_state: () => ({ ...state("full"), panel: panelFor("battery") }),
     device_reading: () => charging,
-    battery_health: () => ({ cycleCount: 1312, maxCapacity: 88, condition: "serviceRecommended" }),
+    battery_health: () => ({ cycleCount: 1312, maxCapacity: 88, condition: "serviceRecommended", temperature: 31 }),
   });
   render(<BarWindow />);
   const dialog = await screen.findByRole("dialog", { name: "Battery" });
   const fact = (name: string) => within(dialog).getByText(name).nextElementSibling;
   await waitFor(() => expect(fact("Cycle count")).toHaveTextContent(/^1,?312$/));
-  expect(fact("Power source")).toHaveTextContent("Power adapter");
+  // The header names the power source and the state.
+  expect(within(dialog).getByText("Power adapter")).toBeInTheDocument();
+  expect(within(dialog).getByText("Charging")).toBeInTheDocument();
   expect(fact("Maximum capacity")).toHaveTextContent("88%");
+  expect(fact("Temperature")).toHaveTextContent("31 °C");
   expect(fact("Condition")).toHaveTextContent("Service recommended");
   expect(fact("Condition")).toHaveAttribute("data-condition", "serviceRecommended");
   expect(dialog).toHaveTextContent("Charging · about 40 min until full");
   await act(() => emit(deviceReadingEvent("bar-local"), { ...charging, revision: 2, battery: { percent: 63, power: { kind: "discharging", minutes: 300 } } }));
-  expect(fact("Power source")).toHaveTextContent("Battery");
+  expect(within(dialog).getByText("Battery", { selector: ".bar-panel-subtitle" })).toBeInTheDocument();
+  expect(within(dialog).getByText("On battery")).toBeInTheDocument();
   expect(calls.filter(({ cmd }) => cmd === "battery_health")).toHaveLength(1);
 });
 
@@ -593,6 +598,7 @@ it("shows missing battery health as dashes", async () => {
   await waitFor(() => expect(fact("Condition")).toHaveTextContent("Normal"));
   expect(fact("Cycle count")).toHaveTextContent("—");
   expect(fact("Maximum capacity")).toHaveTextContent("—");
+  expect(fact("Temperature")).toHaveTextContent("—");
 });
 
 it("switches between output devices from the Volume panel and follows the new default", async () => {

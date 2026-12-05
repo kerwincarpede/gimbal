@@ -1,0 +1,205 @@
+/* The AI usage panel, as the studio draws it: one compact row per limit. */
+.bar-ai-columns,
+.bar-ai-limit {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 36px 82px;
+  align-items: center;
+  gap: 10px;
+}
+
+.bar-ai-columns {
+  margin-block-end: -8px;
+}
+
+.bar-ai-columns > span:nth-child(n + 3) { text-align: right; }
+
+.bar-ai-providers-list {
+  display: grid;
+  gap: 14px;
+}
+
+.bar-ai-provider {
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+
+.bar-ai-provider + .bar-ai-provider::before {
+  position: absolute;
+  inset: -7px 0 auto;
+  height: 1px;
+  background: var(--p-line);
+  content: "";
+}
+
+.bar-ai-provider + .bar-ai-provider { padding-block-start: 7px; }
+
+.bar-ai-provider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bar-ai-tile {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--p-fill-2);
+  font: 700 10px/1 var(--bar-ui);
+}
+
+.bar-ai-tile svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bar-ai-provider-head h3 {
+  margin: 0;
+  font: 620 13px/1.2 var(--bar-ui);
+}
+
+.bar-ai-plan,
+.bar-ai-stale {
+  color: var(--p-ink-2);
+  font-size: 12px;
+}
+
+.bar-ai-resets {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--p-fill);
+  color: var(--p-ink-2);
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.bar-ai-resets .bar-glyph { width: 11px; height: 11px; }
+
+.bar-ai-resets[data-available] {
+  background: color-mix(in oklab, var(--p-good) 16%, transparent);
+  color: var(--p-good);
+}
+
+.bar-ai-limits {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar-ai-limit { --ai-colour: var(--p-ink); }
+.bar-ai-limit[data-tone="warn"] { --ai-colour: var(--p-warn); }
+.bar-ai-limit[data-tone="bad"] { --ai-colour: var(--p-bad); }
+
+.bar-ai-limit-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-ai-limit-name em {
+  margin-inline-start: 3px;
+  color: var(--p-ink-2);
+  font-style: normal;
+}
+
+.bar-ai-limit > strong {
+  color: var(--ai-colour);
+  font-weight: 620;
+  text-align: right;
+}
+
+.bar-ai-reset {
+  color: var(--p-ink-2);
+  font-size: 11.5px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.bar-ai-meter {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--p-track);
+}
+
+.bar-ai-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: var(--ai-colour);
+  transform-origin: left;
+  animation: bar-grow 560ms var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 30ms + 90ms);
+  transition: inline-size 300ms var(--ease);
+}
+
+/* The balance you would have left if you used it evenly until the reset. */
+.bar-ai-pace {
+  position: absolute;
+  z-index: 1;
+  inset-block: -4px;
+  inline-size: 3px;
+  margin-inline-start: -1.5px;
+  border-radius: 2px;
+  background: var(--p-ink);
+  box-shadow: 0 0 0 1.5px rgb(var(--glass-rgb, 18 20 24));
+}
+
+.bar-ai-provider[data-status="stale"] .bar-ai-fill { opacity: 0.45; }
+.bar-ai-provider[data-status="stale"] .bar-ai-limit > strong { color: var(--p-ink-2); }
+
+.bar-ai-warning {
+  margin: 0;
+  padding-inline-start: 102px;
+  color: var(--p-warn);
+  font-size: 11.5px;
+}
+
+.bar-ai-note,
+.bar-ai-empty,
+.bar-ai-error {
+  margin: 0;
+  color: var(--p-ink-2);
+}
+
+.bar-ai-error { color: var(--p-bad); }
+
+.bar-ai-legend {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--p-ink-2);
+  font-size: 11.5px;
+}
+
+.bar-ai-legend i {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--p-ink);
+}
+
+.bar-ai-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

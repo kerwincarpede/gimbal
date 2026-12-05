@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageText, balanceText, checkedText, resetsText, runsOutText, summaryText, warningText } from "./format";
+import { ageText, balanceText, checkedText, limitName, providerRank, resetsInText, resetsText, runsOutText, summaryText, warningText } from "./format";
 import { noSummary } from "./fixtures";
 
 describe("AI usage text", () => {
@@ -42,5 +42,28 @@ describe("balanceText", () => {
     expect(balanceText({ ...balance, limit: null, stale: true })).toBe("Claude: 64% left, stale");
     expect(balanceText({ ...balance, stale: true, ageMinutes: 120 })).toBe("Claude: 64% left (Weekly), 2 h old");
     expect(balanceText({ ...balance, percent: null })).toBe("Claude: no reading");
+  });
+});
+
+describe("the panel's compact columns", () => {
+  it("writes a reset time without a label", () => {
+    expect(resetsInText(null)).toBeNull();
+    expect(resetsInText(0)).toBe("now");
+    expect(resetsInText(45)).toBe("45 min");
+    expect(resetsInText(130)).toBe("2 h 10 min");
+    expect(resetsInText(180)).toBe("3 h");
+    expect(resetsInText(60 * 76)).toBe("3 d 4 h");
+    expect(resetsInText(60 * 48)).toBe("2 d");
+  });
+
+  it("splits a limit's name from its muted window", () => {
+    expect(limitName("5-hour", null)).toEqual({ main: "Session", window: "5 h" });
+    expect(limitName("Weekly", null)).toEqual({ main: "Weekly", window: null });
+    expect(limitName("Weekly", "Gemini Models")).toEqual({ main: "Gemini Models", window: "Weekly" });
+  });
+
+  it("orders providers as the studio does, with unknown ones last", () => {
+    const ids = ["antigravity", "other", "claude", "copilot", "codex"];
+    expect([...ids].sort((a, b) => providerRank(a) - providerRank(b))).toEqual(["claude", "codex", "copilot", "antigravity", "other"]);
   });
 });

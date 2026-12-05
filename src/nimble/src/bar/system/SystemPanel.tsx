@@ -1,5 +1,6 @@
-import { useContext, useState } from "react";
+import { useContext, useState, type CSSProperties } from "react";
 import { initials, tileTone } from "../../workspace/apps";
+import { PanelHeader } from "../panels/PanelHeader";
 import { openActivityMonitor, type SystemBusyApp, type SystemMemoryApp, type SystemPressure, type SystemReading } from "./api";
 import { cpuHistoryPlot } from "./history";
 import { HistoryChart } from "./HistoryChart";
@@ -24,30 +25,44 @@ function CpuCard({ reading }: { reading: SystemReading | null }) {
   const coreLoad = reading?.detail?.coreLoad ?? [];
   const coreCounts = reading?.detail?.coreCounts;
   const cores = coreLoad.length || (coreCounts ? coreCounts.performance + coreCounts.efficiency : 0);
+  // Performance cores come first, then efficiency; without counts they share one group.
+  const split = coreCounts ? Math.min(coreCounts.performance, coreLoad.length) : coreLoad.length;
+  const groups = coreCounts
+    ? [{ key: "performance", label: "Performance", load: coreLoad.slice(0, split), first: 0 }, { key: "efficiency", label: "Efficiency", load: coreLoad.slice(split), first: split }]
+    : [{ key: "cores", label: null, load: coreLoad, first: 0 }];
   return (
     <section className="bar-system-card" aria-label="CPU">
-      <div className="bar-system-headline">
-        <h3>CPU</h3>
-        <strong>{percent === null ? "—" : `${percent}%`}</strong>
-        {plot && <span>average {plot.average}% · peak {plot.peak}%</span>}
-        {percent !== null && <span className="bar-system-pressure" data-level={loadLevel(percent)}>{loadLabel[loadLevel(percent)]}</span>}
+      <PanelHeader title="CPU" subtitle="Last minute, every 2 s">
+        {percent !== null && <span className="bar-chip bar-system-pressure" data-level={loadLevel(percent)}>{loadLabel[loadLevel(percent)]}</span>}
+      </PanelHeader>
+      <div className="bar-hero">
+        <strong>{percent === null ? "—" : <>{percent}<small>%</small></>}</strong>
+        <span>
+          {cores > 0 ? `${cores} ${cores === 1 ? "core" : "cores"}` : "Per-core load"}
+          {coreCounts && <><br />{coreCounts.performance} performance · {coreCounts.efficiency} efficiency</>}
+        </span>
       </div>
-      <HistoryChart label="CPU use over the last minute" samples={history} scale={["100%", "0%"]}
-        describe={(value) => `${value}%`} marks />
-      <div className="bar-system-core-caption">
-        <span>{cores > 0 ? `${cores} ${cores === 1 ? "core" : "cores"}` : "Per-core load"}</span>
-        {coreCounts && <span>{coreCounts.performance} performance · {coreCounts.efficiency} efficiency</span>}
-      </div>
-      <div className="bar-system-cores" role="group" aria-label="Load by core">
-        {coreLoad.map((load, index) => {
-          const label = `Core ${index + 1}: ${load === null ? "unavailable" : `${load}%`}`;
-          return (
-            <span key={index} role="img" aria-label={label} title={label} className="bar-system-core">
-              <span style={{ height: `${load ?? 0}%` }} />
-            </span>
-          );
-        })}
-      </div>
+      <HistoryChart label="CPU use over the last minute" samples={history} scale={["100%", "50%"]}
+        describe={(value) => `${value}%`} marks caption={plot ? `average ${plot.average}%` : undefined} />
+      {coreLoad.length > 0 && (
+        <div className="bar-system-cores" role="group" aria-label="Load by core">
+          {groups.filter((group) => group.load.length > 0).map((group) => (
+            <div key={group.key} className="bar-system-core-group" data-kind={group.key} style={{ flexGrow: group.load.length }}>
+              <div className="bar-system-core-bars">
+                {group.load.map((load, index) => {
+                  const label = `Core ${group.first + index + 1}: ${load === null ? "unavailable" : `${load}%`}`;
+                  return (
+                    <span key={index} role="img" aria-label={label} title={label} className="bar-system-core" data-hot={(load ?? 0) > 60 || undefined}>
+                      <span style={{ height: `${load ?? 0}%` }} />
+                    </span>
+                  );
+                })}
+              </div>
+              {group.label && <span className="bar-panel-caps bar-system-core-label">{group.label}</span>}
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -76,18 +91,20 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
   const swap = reading?.detail?.swap;
   return (
     <section className="bar-system-card" aria-label="Memory">
-      <div className="bar-system-headline">
-        <h3>RAM</h3>
-        <strong>{memory ? decimal.format(memory.usedBytes / BYTES_PER_GB) : "—"}</strong>
-        {memory && <span>of {gb.format(memory.totalBytes / BYTES_PER_GB)} GB · {memory.usedPercent}%</span>}
-        <span className="bar-system-pressure" data-level={pressure ?? undefined}>
+      <PanelHeader title="Memory" subtitle="Used out of installed">
+        <span className="bar-chip bar-system-pressure" data-level={pressure ?? undefined}>
           {pressure ? pressureLabel[pressure] : "Pressure unavailable"}
         </span>
+      </PanelHeader>
+      <div className="bar-hero">
+        <strong>{memory ? <>{decimal.format(memory.usedBytes / BYTES_PER_GB)}<small>GB</small></> : "—"}</strong>
+        <span>
+          {memory ? `of ${gb.format(memory.totalBytes / BYTES_PER_GB)} GB` : "Installed memory unavailable"}
+          <br />
+          <span className="bar-system-swap-line">Swap</span>{" "}
+          <span className="bar-system-swap-value">{swap ? `${decimal.format(swap.usedBytes / BYTES_PER_GB)} of ${gb.format(swap.totalBytes / BYTES_PER_GB)} GB` : "—"}</span>
+        </span>
       </div>
-      {/* A fixed scale from nothing to all installed memory. */}
-      <HistoryChart label="Memory use over the last minute" samples={reading?.memoryHistory ?? []}
-        scale={[memory ? `${gb.format(memory.totalBytes / BYTES_PER_GB)} GB` : "100%", memory ? "0 GB" : "0%"]}
-        describe={(value) => memory ? `${decimal.format(value / 100 * memory.totalBytes / BYTES_PER_GB)} GB` : `${value}%`} />
       <div className="bar-system-memory-track" aria-hidden="true">
         {memory && breakdown && memoryParts.map(({ key, tone }) => (
           <span key={key} data-part={tone} style={{ width: `${100 * breakdown[key] / memory.totalBytes}%` }} />
@@ -100,33 +117,44 @@ function MemoryCard({ reading }: { reading: SystemReading | null }) {
             <dd>{breakdown ? `${decimal.format(breakdown[key] / BYTES_PER_GB)} GB` : "—"}</dd>
           </div>
         ))}
-        <div>
-          <dt>Swap</dt>
-          <dd>{swap ? `${decimal.format(swap.usedBytes / BYTES_PER_GB)} of ${gb.format(swap.totalBytes / BYTES_PER_GB)} GB` : "—"}</dd>
-        </div>
       </dl>
+      {/* A fixed scale from nothing to all installed memory. */}
+      <HistoryChart label="Memory use over the last minute" samples={reading?.memoryHistory ?? []} variant="memory" marks
+        scale={[memory ? `${gb.format(memory.totalBytes / BYTES_PER_GB)} GB` : "100%"]}
+        describe={(value) => memory ? `${decimal.format(value / 100 * memory.totalBytes / BYTES_PER_GB)} GB` : `${value}%`} />
     </section>
   );
 }
 
+function AppRank({ pid, name, index, share, value }: { pid: number; name: string; index: number; share: number; value: string }) {
+  return (
+    <li key={pid}>
+      <span className="bar-app-rank">{index + 1}</span>
+      <span className={`bar-app-tile bar-system-app-tile t${tileTone(name)}`} aria-hidden="true">{initials(name)}</span>
+      <span className="bar-app-name" title={name}>{name}</span>
+      <span className="bar-app-track" aria-hidden="true">
+        <span style={{ width: `${Math.max(0, Math.min(100, share))}%`, "--i": index } as CSSProperties} />
+      </span>
+      <span className="bar-app-load">{value}</span>
+    </li>
+  );
+}
+
+const TOP = 10;
+
 function BusiestApps({ apps }: { apps: SystemBusyApp[] | null }) {
+  const shown = apps?.slice(0, TOP) ?? [];
+  const most = Math.max(1, ...shown.map((app) => app.cpuTenths));
   return (
     <section className="bar-system-busiest" aria-label="Top apps by CPU">
-      <h3>Top apps</h3>
-      {apps?.length ? (
-        <ol role="list">
-          {apps.map(({ pid, name, cpuTenths }) => (
-            <li key={pid}>
-              <span className={`bar-system-app-tile t${tileTone(name)}`} aria-hidden="true">{initials(name)}</span>
-              <span className="bar-system-app-name" title={name}>{name}</span>
-              <span className="bar-system-app-track" aria-hidden="true">
-                <span style={{ width: `${cpuTenths / 10}%` }} />
-              </span>
-              <span className="bar-system-app-load">{decimal.format(cpuTenths / 10)}%</span>
-            </li>
+      <h3 className="bar-panel-caps">Top 10 by CPU</h3>
+      {shown.length ? (
+        <ol className="bar-app-list" role="list">
+          {shown.map(({ pid, name, cpuTenths }, index) => (
+            <AppRank key={pid} pid={pid} name={name} index={index} share={100 * cpuTenths / most} value={`${decimal.format(cpuTenths / 10)}%`} />
           ))}
         </ol>
-      ) : <p>{apps === null ? "Measuring app CPU use…" : "No active apps"}</p>}
+      ) : <p className="bar-panel-list-empty">{apps === null ? "Measuring app CPU use…" : "No active apps"}</p>}
     </section>
   );
 }
@@ -149,44 +177,39 @@ function ActivityMonitorFooter() {
 export function CpuPanel() {
   const reading = useContext(SystemPanelReading);
   return (
-    <div className="bar-system-panel">
+    <>
       <CpuCard reading={reading} />
       <BusiestApps apps={reading?.detail?.busiestApps ?? null} />
       <ActivityMonitorFooter />
-    </div>
+    </>
   );
 }
 
 function LargestApps({ apps, totalBytes }: { apps: SystemMemoryApp[] | null; totalBytes: number | null }) {
+  const shown = apps?.slice(0, TOP) ?? [];
+  const most = Math.max(1, ...shown.map((app) => app.bytes));
   return (
     <section className="bar-system-busiest" aria-label="Top apps by memory">
-      <h3>Top apps</h3>
-      {apps?.length ? (
-        <ol role="list">
-          {apps.map(({ pid, name, bytes }) => (
-            <li key={pid}>
-              <span className={`bar-system-app-tile t${tileTone(name)}`} aria-hidden="true">{initials(name)}</span>
-              <span className="bar-system-app-name" title={name}>{name}</span>
-              <span className="bar-system-app-track" aria-hidden="true">
-                <span style={{ width: totalBytes ? `${Math.min(100, 100 * bytes / totalBytes)}%` : "0%" }} />
-              </span>
-              <span className="bar-system-app-load">{decimal.format(bytes / BYTES_PER_GB)} GB</span>
-            </li>
+      <h3 className="bar-panel-caps">Top 10 by memory</h3>
+      {shown.length ? (
+        <ol className="bar-app-list" role="list">
+          {shown.map(({ pid, name, bytes }, index) => (
+            <AppRank key={pid} pid={pid} name={name} index={index} share={totalBytes ? 100 * bytes / most : 0} value={`${decimal.format(bytes / BYTES_PER_GB)} GB`} />
           ))}
         </ol>
-      ) : <p>{apps === null ? "Measuring app memory…" : "No apps using memory"}</p>}
+      ) : <p className="bar-panel-list-empty">{apps === null ? "Measuring app memory…" : "No apps using memory"}</p>}
     </section>
   );
 }
 
-/** Used of total, pressure, history, the breakdown, swap and the apps using the most memory. */
+/** Used of total, pressure, the breakdown, history and the apps using the most memory. */
 export function MemoryPanel() {
   const reading = useContext(SystemPanelReading);
   return (
-    <div className="bar-system-panel">
+    <>
       <MemoryCard reading={reading} />
       <LargestApps apps={reading?.detail?.largestApps ?? null} totalBytes={reading?.memory?.totalBytes ?? null} />
       <ActivityMonitorFooter />
-    </div>
+    </>
   );
 }

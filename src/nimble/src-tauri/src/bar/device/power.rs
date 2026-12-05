@@ -124,6 +124,7 @@ pub(super) fn battery_health() -> Option<BatteryHealth> {
         number("DesignCapacity"),
         health.as_deref(),
         health_condition.as_deref(),
+        number("Temperature"),
     )
 }
 

@@ -15,19 +15,39 @@ export function checkedText(minutes: number | null): string {
   return minutes < 1 ? "Checked just now" : `Checked ${ageText(minutes)} ago`;
 }
 
-/** "Resets in 2 h 10 min" from the minutes left, or "Resets soon" when due. */
-export function resetsText(minutes: number | null): string | null {
+/** "2 h 10 min" from the minutes left, as the panel's Resets in column shows it. */
+export function resetsInText(minutes: number | null): string | null {
   if (minutes === null) return null;
-  if (minutes < 1) return "Resets now";
-  if (minutes < 60) return `Resets in ${minutes} min`;
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
     const rest = minutes % 60;
-    return rest ? `Resets in ${hours} h ${rest} min` : `Resets in ${hours} h`;
+    return rest ? `${hours} h ${rest} min` : `${hours} h`;
   }
   const days = Math.floor(hours / 24);
   const extra = hours % 24;
-  return extra ? `Resets in ${days} d ${extra} h` : `Resets in ${days} d`;
+  return extra ? `${days} d ${extra} h` : `${days} d`;
+}
+
+/** "Resets in 2 h 10 min" from the minutes left, or "Resets now" when due. */
+export function resetsText(minutes: number | null): string | null {
+  const left = resetsInText(minutes);
+  return left === null ? null : left === "now" ? "Resets now" : `Resets in ${left}`;
+}
+
+/** A limit's name split into the label and its muted window: "5-hour" reads "Session 5 h". */
+export function limitName(name: string, group: string | null): { main: string; window: string | null } {
+  if (group) return { main: group, window: name };
+  const hours = /^(\d+)-hour$/.exec(name);
+  return hours ? { main: "Session", window: `${hours[1]} h` } : { main: name, window: null };
+}
+
+/** Providers in the studio's order; any other follows by name. */
+const ORDER = ["claude", "codex", "copilot", "antigravity"];
+export function providerRank(id: string): number {
+  const index = ORDER.indexOf(id);
+  return index < 0 ? ORDER.length : index;
 }
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();

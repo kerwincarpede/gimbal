@@ -11,6 +11,11 @@ pub(super) const BAR_HEIGHT: f64 = 32.0;
 #[cfg(test)]
 pub(super) const CAPSULE_ROW: f64 = 44.0;
 
+/// Transparent room under the capsule row, so a capsule's drop shadow fades
+/// out instead of ending at the window's edge. Clicks there pass through to
+/// the windows beneath, and the work area reserves only the row.
+pub(super) const SHADOW_BELOW: f64 = 24.0;
+
 /// Room on each side of the camera, or of the middle, for a rail's Workspaces.
 pub(super) const NOTCH_TAB_SIDE: f64 = 150.0;
 
@@ -85,6 +90,17 @@ impl Layout {
 /// Whether a display this wide uses the narrow arrangement.
 pub(super) fn is_narrow(width: f64) -> bool {
     width < NARROW_BELOW
+}
+
+/// Whether the pointer is in the transparent shadow room under a capsule
+/// row, where clicks go to the windows beneath. `closed` is the bar's window
+/// and `margin` the room it keeps under its row, all in AppKit points.
+pub(super) fn in_shadow_room(closed: Frame, margin: f64, pointer: (f64, f64)) -> bool {
+    margin > 0.0
+        && pointer.0 >= closed.x
+        && pointer.0 < closed.x + closed.width
+        && pointer.1 >= closed.y
+        && pointer.1 < closed.y + margin
 }
 
 /// The edges a bar claims, in top-left desktop coordinates.
@@ -192,12 +208,18 @@ pub(super) fn geometry_with_row(
         BAR_HEIGHT
     };
     let height = row.max(notch_height);
+    // Capsules cast a shadow below the row; the window holds its tail.
+    let margin = if layout == Layout::Capsules {
+        SHADOW_BELOW
+    } else {
+        0.0
+    };
     Geometry {
         frame: Frame {
             x: full.x,
-            y: top - height,
+            y: top - height - margin,
             width: full.width,
-            height,
+            height: height + margin,
         },
         reservation: Reservation {
             top: Some(below(height)),
@@ -468,15 +490,28 @@ mod tests {
     }
 
     #[test]
+    fn clicks_pass_through_only_the_shadow_room_under_the_row() {
+        let window = frame(0.0, 914.0, 1512.0, 68.0);
+        assert!(in_shadow_room(window, SHADOW_BELOW, (100.0, 920.0)));
+        assert!(!in_shadow_room(window, SHADOW_BELOW, (100.0, 940.0)));
+        assert!(!in_shadow_room(window, SHADOW_BELOW, (1600.0, 920.0)));
+        assert!(!in_shadow_room(window, 0.0, (100.0, 920.0)));
+    }
+
+    #[test]
     fn top_bars_cover_the_width_and_grow_to_the_camera() {
         let capsules = geometry(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0);
-        assert_eq!(capsules.frame, frame(0.0, 938.0, 1512.0, 44.0));
+        // The window keeps shadow room under the row; only the row is reserved.
+        assert_eq!(
+            capsules.frame,
+            frame(0.0, 938.0 - SHADOW_BELOW, 1512.0, 44.0 + SHADOW_BELOW)
+        );
         assert_eq!(capsules.reservation.top, Some(44));
         let external = geometry(Layout::Capsules, MACBOOK, MACBOOK, 0.0, 982.0);
-        assert_eq!(external.frame.height, CAPSULE_ROW);
+        assert_eq!(external.frame.height, CAPSULE_ROW + SHADOW_BELOW);
         // A preset with 36-point capsules 12 points from the top gets a 48-point row.
         let tall = geometry_with_row(Layout::Capsules, MACBOOK, MACBOOK, 38.0, 982.0, 48.0);
-        assert_eq!(tall.frame.height, 48.0);
+        assert_eq!(tall.frame.height, 48.0 + SHADOW_BELOW);
         assert_eq!(tall.reservation.top, Some(48));
         let full = geometry_with_row(Layout::Full, MACBOOK, MACBOOK, 0.0, 982.0, 48.0);
         assert_eq!(full.frame.height, BAR_HEIGHT);

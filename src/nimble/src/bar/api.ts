@@ -121,6 +121,11 @@ export function barPanelClose(): Promise<void> {
   return invoke("bar_panel_close");
 }
 
+/** Sizes the open panel's window to its content, in points. AppKit keeps it on the display. */
+export function barPanelFit(height: number): Promise<void> {
+  return invoke("bar_panel_fit", { height });
+}
+
 /** Sent to the display's webview when its layout or Workspaces change. */
 export const BAR_STATE_EVENT = "bar://state-changed";
 

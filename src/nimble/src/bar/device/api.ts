@@ -83,6 +83,8 @@ export interface DeviceBatteryHealth {
   /** Full charge capacity as a percentage of the design capacity. */
   maxCapacity: number | null;
   condition: DeviceBatteryCondition | null;
+  /** Whole degrees Celsius. */
+  temperature?: number | null;
 }
 
 /** The outputs the Volume panel can switch to. Read when the panel opens. */

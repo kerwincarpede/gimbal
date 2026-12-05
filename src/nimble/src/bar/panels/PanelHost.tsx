@@ -1,9 +1,11 @@
 import { useId, useLayoutEffect, useRef } from "react";
-import type { BarLayout, BarPanel, BarPanelId } from "../api";
+import { barPanelFit, type BarLayout, type BarPanel, type BarPanelId } from "../api";
 import { AiUsagePanel } from "../ai-usage/AiUsagePanel";
 import { BatteryPanel, ClockPanel, VolumePanel } from "../device/DevicePanel";
 import { CpuPanel, MemoryPanel } from "../system/SystemPanel";
 import { Overview } from "./Overview";
+import { PanelHeader } from "./PanelHeader";
+import { PanelTitleContext } from "./titleContext";
 import { movePanelFromLast, rememberPanel } from "../barMotion";
 import "./panels.css";
 
@@ -13,19 +15,17 @@ interface ContentProps {
   onSwitch: (name: string) => void;
 }
 
-const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (props: ContentProps) => React.ReactNode }> = {
+const panels: Record<BarPanelId, { title: string; content: (props: ContentProps) => React.ReactNode }> = {
   overview: {
     title: "Workspaces overview",
     content: ({ panel, displayId, onSwitch }) => <Overview data={panel.overview} displayId={displayId} onSwitch={onSwitch} />,
   },
   cpu: {
     title: "CPU",
-    subtitle: "Every 2 s · last minute",
     content: () => <CpuPanel />,
   },
   memory: {
     title: "Memory",
-    subtitle: "Every 2 s",
     content: () => <MemoryPanel />,
   },
   aiUsage: {
@@ -37,7 +37,7 @@ const panels: Record<BarPanelId, { title: string; subtitle?: string; content: (p
     content: () => <BatteryPanel />,
   },
   volume: {
-    title: "Volume",
+    title: "Sound",
     content: () => <VolumePanel />,
   },
   clock: {
@@ -56,7 +56,7 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
 }) {
   const titleId = useId();
   const element = useRef<HTMLElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
+  const title_ = useRef<HTMLHeadingElement>(null);
   const entry = panels[panel.id];
   const { width, height, inset, lastStart } = panel;
 
@@ -83,7 +83,6 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
     host.style.setProperty("--panel-pivot", `${Math.max(0, Math.min(rail ? height : width, pivot - start))}px`);
   }, [trigger, layout, width, height, inset, lastStart]);
 
-  const isSystem = panel.id === "cpu" || panel.id === "memory";
   const takesFocus = !keepsFocus.has(panel.id);
   // In capsules, a panel that replaces another moves across from it, and
   // leaves its place for the next one when it goes.
@@ -99,17 +98,43 @@ export function PanelHost({ panel, displayId, layout, trigger, onSwitch }: Conte
   }, [layout]);
 
   useLayoutEffect(() => {
-    if (takesFocus) title.current?.focus({ preventScroll: true });
+    if (takesFocus) title_.current?.focus({ preventScroll: true });
   }, [takesFocus]);
 
-  const className = isSystem ? "bar-panel bar-panel-system" : panel.id === "aiUsage" ? "bar-panel bar-panel-ai" : "bar-panel";
+  // The native window follows the content: the panel reports its natural
+  // height, and AppKit sizes the window to it, within the display.
+  const body = useRef<HTMLDivElement>(null);
+  const fits = panel.id !== "overview";
+  useLayoutEffect(() => {
+    const host = element.current;
+    const content = body.current;
+    if (!fits || !host || !content || typeof ResizeObserver !== "function") return;
+    let last = 0;
+    const fit = () => {
+      if (content.offsetHeight <= 0) return;
+      const style = getComputedStyle(host);
+      // One more point, so a fractional layout never leaves a scrollbar.
+      const natural = 1 + Math.ceil(content.offsetHeight + (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0));
+      if (natural !== last) {
+        last = natural;
+        void barPanelFit(natural).catch(() => {});
+      }
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(content);
+    fit();
+    return () => observer.disconnect();
+  }, [fits]);
+
+  const title = { id: titleId, ref: title_, focusable: takesFocus };
   return (
-    <section ref={element} className={className} role="dialog" aria-labelledby={titleId} style={{ width, maxHeight: height }}>
-      <header className="bar-panel-header">
-        <h2 ref={title} id={titleId} className="bar-panel-title" tabIndex={takesFocus ? -1 : undefined}>{entry.title}</h2>
-        {entry.subtitle && <span>{entry.subtitle}</span>}
-      </header>
-      {entry.content({ panel, displayId, onSwitch })}
+    <section ref={element} className="bar-panel" role="dialog" aria-labelledby={titleId} data-panel={panel.id} style={{ width, maxHeight: height }}>
+      <PanelTitleContext value={title}>
+        <div ref={body} className="bar-panel-body">
+          {panel.id === "overview" && <PanelHeader title={entry.title} />}
+          {entry.content({ panel, displayId, onSwitch })}
+        </div>
+      </PanelTitleContext>
     </section>
   );
 }

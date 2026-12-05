@@ -102,6 +102,7 @@ pub fn run() {
             bar::device::battery_history,
             bar::panels::bar_panel_open,
             bar::panels::bar_panel_close,
+            bar::panels::bar_panel_fit,
             bar::bar_close,
             bar::bar_release,
             bar::bar_focus_pass,

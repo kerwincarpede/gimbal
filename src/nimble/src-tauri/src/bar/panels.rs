@@ -130,6 +130,21 @@ pub(crate) async fn bar_panel_open(window: WebviewWindow, id: PanelId) -> Result
     }
 }
 
+/// Sizes the caller's open detail to its content's height, in points.
+#[tauri::command]
+pub(crate) async fn bar_panel_fit(window: WebviewWindow, height: f64) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        super::macos::fit_detail(window.app_handle(), window.label(), height)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, height);
+        Err("The Workspace bar is only available on macOS.".into())
+    }
+}
+
 /// Closes the detail in the caller's bar.
 #[tauri::command]
 pub(crate) async fn bar_panel_close(window: WebviewWindow) -> Result<(), String> {

@@ -27,12 +27,12 @@ const MARKS: Record<string, ReactNode> = {
   antigravity: <path d="M2 13 7 3h2l5 10M5 10a4 4 0 0 1 6 0" />,
 };
 
-function ProviderMark({ balance }: { balance: AiBalance }) {
-  const mark = MARKS[balance.id];
+export function ProviderMark({ id, name }: { id: string; name: string }) {
+  const mark = MARKS[id];
   return mark ? (
     <svg className="bar-ai-mark" viewBox="0 0 16 16" aria-hidden="true">{mark}</svg>
   ) : (
-    <span className="bar-ai-mark bar-ai-monogram" aria-hidden="true">{balance.name.trim().charAt(0).toUpperCase() || "?"}</span>
+    <span className="bar-ai-mark bar-ai-monogram" aria-hidden="true">{name.trim().charAt(0).toUpperCase() || "?"}</span>
   );
 }
 
@@ -50,7 +50,7 @@ function ProviderBalances({ balances, expanded, onClick }: {
         const state = balance.percent === null ? "none" : balance.stale ? "stale" : "live";
         return (
           <span key={balance.id} className="bar-ai-provider-balance" data-provider={balance.id} data-state={state} data-tone={balance.tone}>
-            <ProviderMark balance={balance} />
+            <ProviderMark id={balance.id} name={balance.name} />
             <span className="bar-ai-value" aria-hidden="true">{balance.percent === null ? "—" : `${balance.percent}%`}</span>
             {state === "stale" && balance.ageMinutes !== null && <span className="bar-ai-age" aria-hidden="true">{ageText(balance.ageMinutes)}</span>}
           </span>

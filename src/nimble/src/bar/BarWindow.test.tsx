@@ -497,8 +497,9 @@ describe("Panel shape", () => {
       const panel = getComputedStyle(await screen.findByRole("dialog", { name: "CPU" }));
       expect(panel.getPropertyValue("--panel-gap")).toBe("6px");
       expect(panel.getPropertyValue(offset)).toContain("calc(100% + var(--panel-gap))");
-      expect(panel.borderRadius).toBe("var(--bar-radius)");
-      expect(panel.boxShadow).toBe("var(--lift)");
+      // The preset's panel radius, 16 points by default, and one hairline-and-lift shadow.
+      expect(panel.borderRadius).toBe("var(--panel-r, 16px)");
+      expect(panel.boxShadow).toContain("var(--panel-lift)");
     } finally {
       removeCss();
     }
@@ -536,17 +537,22 @@ describe("System panel", () => {
     await act(() => emit(systemReadingEvent("bar-local"), detailedReading));
     const cpu = within(panel).getByRole("region", { name: "CPU" });
     const cpuSummary = screen.getByRole("button", { name: "CPU: 18%" });
-    expect(cpuSummary).toHaveAttribute("title", `CPU: ${within(cpu).getByText("18%").textContent}`);
+    expect(cpuSummary).toHaveAttribute("title", "CPU: 18%");
     expect(cpuSummary).toHaveAttribute("aria-expanded", "true");
     expect(cpuSummary.querySelector(".bar-cpu-chip")).not.toBeNull();
     expect(within(cpu).getByRole("img", { name: "CPU use over the last minute" })).toBeInTheDocument();
-    expect(within(cpu).getByText("average 22% · peak 41%")).toBeInTheDocument();
-    expect(within(cpu).getByText("2 performance · 1 efficiency")).toBeInTheDocument();
+    expect(within(cpu).getByText("now · average 22%")).toBeInTheDocument();
+    expect(within(cpu).getByText("peak 41%")).toBeInTheDocument();
+    expect(within(cpu).getByText(/2 performance · 1 efficiency/)).toBeInTheDocument();
+    // Performance and efficiency cores sit in their own labelled groups.
+    expect(within(cpu).getByText("Performance")).toBeInTheDocument();
+    expect(within(cpu).getByText("Efficiency")).toBeInTheDocument();
     expect(within(cpu).getByRole("img", { name: "Core 1: 33%" })).toBeInTheDocument();
     expect(within(cpu).getByRole("img", { name: "Core 2: unavailable" })).toBeInTheDocument();
     const busiest = within(panel).getByRole("region", { name: "Top apps by CPU" });
     expect(within(busiest).getAllByRole("listitem").map((app) => app.textContent))
-      .toEqual(["GhGhostty12.4%", "ZeZed4.1%", "ArArc3.0%"]);
+      .toEqual(["1GhGhostty12.4%", "2ZeZed4.1%", "3ArArc3.0%"]);
+    expect(within(busiest).getByRole("heading", { name: "Top 10 by CPU" })).toBeInTheDocument();
 
     const launch = within(panel).getByRole("button", { name: "Open Activity Monitor" });
     fireEvent.click(launch);
@@ -556,8 +562,8 @@ describe("System panel", () => {
       ...detailedReading, revision: 3, cpuPercent: 25, cpuHistory: [10, 20, 41, 18, 25],
     }));
     expect(screen.getByRole("button", { name: "CPU: 25%" })).toBeInTheDocument();
-    expect(within(cpu).getByText("25%")).toBeInTheDocument();
-    expect(within(cpu).getByText("average 23% · peak 41%")).toBeInTheDocument();
+    expect(within(cpu).getByText("25")).toBeInTheDocument();
+    expect(within(cpu).getByText("now · average 23%")).toBeInTheDocument();
 
     fireEvent.keyDown(launch, { key: "Escape" });
     await waitFor(() => expect(panel).not.toBeInTheDocument());
@@ -571,7 +577,7 @@ describe("System panel", () => {
     expect(within(memoryPanel).queryByRole("region", { name: "CPU" })).not.toBeInTheDocument();
     const memory = within(memoryPanel).getByRole("region", { name: "Memory" });
     expect(within(memory).getByText("19.5")).toBeInTheDocument();
-    expect(within(memory).getByText("of 32 GB · 61%")).toBeInTheDocument();
+    expect(within(memory).getByText(/^of 32 GB/)).toBeInTheDocument();
     for (const label of ["Apps", "Wired", "Compressed", "Cached files", "12.6 GB", "3.6 GB", "3.3 GB", "6.1 GB"]) {
       expect(within(memory).getByText(label)).toBeInTheDocument();
     }
@@ -579,7 +585,7 @@ describe("System panel", () => {
     expect(within(memory).getByRole("img", { name: "Memory use over the last minute" }).querySelector("polyline")).not.toBeNull();
     expect(within(memory).getByText("Swap").nextElementSibling).toHaveTextContent("1.0 of 2 GB");
     const largest = within(memoryPanel).getByRole("region", { name: "Top apps by memory" });
-    expect(within(largest).getAllByRole("listitem").map((app) => app.textContent)).toEqual(["GhGhostty4.2 GB", "ArArc2.5 GB"]);
+    expect(within(largest).getAllByRole("listitem").map((app) => app.textContent)).toEqual(["1GhGhostty4.2 GB", "2ArArc2.5 GB"]);
     expect(within(memoryPanel).getByRole("button", { name: "Open Activity Monitor" })).toBeInTheDocument();
     expect(calls.filter(({ cmd }) => cmd === "system_reading")).toHaveLength(1);
   });
@@ -593,9 +599,9 @@ describe("System panel", () => {
     const chart = within(cpu).getByRole("slider", { name: "Inspect CPU use over the last minute" });
     const history = chart.parentElement as HTMLElement;
     expect(within(history).getByText("100%")).toBeInTheDocument();
-    expect(within(history).getByText("0%")).toBeInTheDocument();
-    expect(within(history).getByText("60 s ago")).toBeInTheDocument();
-    expect(within(history).getByText("now")).toBeInTheDocument();
+    expect(within(history).getByText("50%")).toBeInTheDocument();
+    expect(within(history).getByText("1 min ago")).toBeInTheDocument();
+    expect(within(history).getByText("now · average 22%")).toBeInTheDocument();
     // The scale is fixed at 100%, not rounded up from the 41% peak.
     expect(chart.querySelector("polyline")?.getAttribute("points")).toContain(`114,${98 - 96 * 41 / 100}`);
     expect(chart.querySelector(".bar-system-average")).toHaveAttribute("y1", String(98 - 0.96 * 22));
@@ -632,7 +638,7 @@ describe("System panel", () => {
     const memoryPanel = await screen.findByRole("dialog", { name: "Memory" });
     const memoryChart = within(memoryPanel).getByRole("slider", { name: "Inspect Memory use over the last minute" });
     expect(within(memoryChart.parentElement as HTMLElement).getByText("32 GB")).toBeInTheDocument();
-    expect(within(memoryChart.parentElement as HTMLElement).getByText("0 GB")).toBeInTheDocument();
+    expect(within(memoryChart.parentElement as HTMLElement).getByText("1 min ago")).toBeInTheDocument();
     expect(memoryChart.querySelector(".bar-system-average")).toBeNull();
     act(() => memoryChart.focus());
     fireEvent.keyDown(memoryChart, { key: "ArrowDown" });

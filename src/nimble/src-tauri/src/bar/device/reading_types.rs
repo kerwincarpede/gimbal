@@ -89,6 +89,8 @@ pub(crate) struct BatteryHealth {
     /// Full charge capacity as a percentage of the design capacity.
     pub max_capacity: Option<u8>,
     pub condition: Option<Condition>,
+    /// The battery's temperature in whole degrees Celsius.
+    pub temperature: Option<u8>,
 }
 
 /// What macOS says about the battery, mirrored by `DeviceBatteryCondition`.
@@ -111,12 +113,17 @@ impl BatteryHealth {
         design_mah: Option<i64>,
         health: Option<&str>,
         health_condition: Option<&str>,
+        temperature_centi_c: Option<i64>,
     ) -> Option<Self> {
         let cycle_count = cycle_count.and_then(|count| u32::try_from(count).ok());
         let max_capacity = full_mah
             .zip(design_mah.filter(|&design| design > 0))
             .filter(|&(full, _)| full >= 0)
             .map(|(full, design)| (100.0 * full as f64 / design as f64).round().min(100.0) as u8);
+        // The smart battery reports hundredths of a degree.
+        let temperature = temperature_centi_c
+            .filter(|centi| (0..=10_000).contains(centi))
+            .map(|centi| (centi as f64 / 100.0).round() as u8);
         let condition = if health_condition.is_some_and(|text| !text.trim().is_empty()) {
             Some(Condition::ServiceRecommended)
         } else {
@@ -130,6 +137,7 @@ impl BatteryHealth {
             cycle_count,
             max_capacity,
             condition,
+            temperature,
         })
     }
 }
@@ -141,11 +149,19 @@ mod tests {
     #[test]
     fn battery_health_reads_cycles_capacity_and_condition() {
         assert_eq!(
-            BatteryHealth::from_readings(Some(312), Some(4_380), Some(5_000), Some("Good"), None),
+            BatteryHealth::from_readings(
+                Some(312),
+                Some(4_380),
+                Some(5_000),
+                Some("Good"),
+                None,
+                Some(3_149)
+            ),
             Some(BatteryHealth {
                 cycle_count: Some(312),
                 max_capacity: Some(88),
                 condition: Some(Condition::Normal),
+                temperature: Some(31),
             })
         );
         let worn = BatteryHealth::from_readings(
@@ -154,19 +170,21 @@ mod tests {
             Some(5_000),
             Some("Good"),
             Some("Check Battery"),
+            Some(-5),
         )
         .unwrap();
+        assert_eq!(worn.temperature, None);
         assert_eq!(worn.cycle_count, None);
         assert_eq!(worn.max_capacity, Some(100));
         assert_eq!(worn.condition, Some(Condition::ServiceRecommended));
         assert_eq!(
-            BatteryHealth::from_readings(None, Some(10), Some(0), Some("Fair"), Some(" "))
+            BatteryHealth::from_readings(None, Some(10), Some(0), Some("Fair"), Some(" "), None)
                 .unwrap()
                 .condition,
             Some(Condition::ServiceRecommended)
         );
         assert_eq!(
-            BatteryHealth::from_readings(None, None, Some(5_000), None, None),
+            BatteryHealth::from_readings(None, None, Some(5_000), None, None, None),
             None
         );
     }
