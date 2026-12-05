@@ -756,10 +756,14 @@ fn screens(mtm: MainThreadMarker, saved: &BarSettings) -> Vec<Screen> {
             })
         })
         .collect();
-    // A rail keeps its Workspaces at the notch, in a small window of their own.
+    // A rail keeps its Workspaces at the notch, in a small window of their own,
+    // unless that display's Workspaces widget is off.
     let tabs: Vec<Screen> = all
         .iter()
-        .filter(|screen| Layout::parse(screen.display.layout).is_some_and(Layout::is_rail))
+        .filter(|screen| {
+            Layout::parse(screen.display.layout).is_some_and(Layout::is_rail)
+                && super::shows_workspaces(&screen.display.widgets)
+        })
         .map(|screen| {
             let notch_height = screen.display.notch_height;
             let Geometry { frame, reservation } = layout::geometry_with_row(
@@ -915,7 +919,8 @@ fn reconcile(app: &AppHandle, mtm: MainThreadMarker) {
             } else {
                 hide(app, &mut panel, !asleep);
             }
-            if shown {
+            // One entry per display: its notch tab steps aside with its bar.
+            if shown && display_label_is_bar(&label) {
                 displays.push((label.clone(), to_frame(full)));
             }
             panel_state.notify_after_reconcile(
@@ -1037,7 +1042,7 @@ fn set_levels() {
             return;
         };
         for (label, panel) in &desktop.panels {
-            let level = if above && aside.as_ref() != Some(label) {
+            let level = if above && !steps_aside(label, aside.as_deref()) {
                 ABOVE_MENU_BAR
             } else {
                 UNDER_MENU_BAR
@@ -1278,17 +1283,18 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
     let target = on_main(app, move |mtm| {
         let wanted = NSScreen::mainScreen(mtm)
             .and_then(|screen| crate::workspace::screen_number(&screen))
-            .and_then(crate::workspace::display_uuid)
-            .map(|id| label(&id));
+            .and_then(crate::workspace::display_uuid);
         let target = {
             let state = handle.state::<State>();
             let registry = state.registry.lock().unwrap();
             wanted
-                .filter(|label| {
-                    registry
-                        .panels
-                        .get(label)
-                        .is_some_and(PanelState::interactive)
+                .and_then(|id| {
+                    keyboard_label(&id, |label| {
+                        registry
+                            .panels
+                            .get(label)
+                            .is_some_and(PanelState::interactive)
+                    })
                 })
                 .or_else(|| {
                     registry
@@ -1311,6 +1317,25 @@ pub(super) fn focus(app: &AppHandle) -> Result<(), String> {
     let label = target.ok_or("No Workspace bar is showing.")?;
     app.emit_to(label, super::FOCUS_EVENT, ())
         .map_err(|error| error.to_string())
+}
+
+/// Whether a label is a display's bar rather than a rail's notch tab.
+fn display_label_is_bar(label: &str) -> bool {
+    !label.ends_with("-tab")
+}
+
+/// Whether a bar window steps under the menu bar while `aside`, the bar on
+/// the pointer's display, does: that bar and its rail's notch tab.
+fn steps_aside(label: &str, aside: Option<&str>) -> bool {
+    aside.is_some_and(|aside| label == aside || label.strip_suffix("-tab") == Some(aside))
+}
+
+/// The bar that takes the keyboard on a display: a rail's notch tab, which
+/// holds its Workspaces, or else the display's bar.
+fn keyboard_label(id: &str, interactive: impl Fn(&str) -> bool) -> Option<String> {
+    [tab_label(id), label(id)]
+        .into_iter()
+        .find(|label| interactive(label))
 }
 
 /// Takes the keyboard back from the bar so the app in front has it again.
@@ -1380,7 +1405,7 @@ fn show_detail(app: &AppHandle, label: &str, id: PanelId) -> Result<(), String> 
             .collect::<BTreeSet<_>>()
             .len();
         (
-            Layout::parse(panel.display.layout).unwrap_or(Layout::Full),
+            Layout::from_name(panel.display.layout).unwrap_or(Layout::Full),
             registry.revision + 1,
             rows,
         )
@@ -1508,14 +1533,12 @@ fn detail_frame(
     } else {
         let height =
             desired_height.min((origin.y - visible.origin.y - PANEL_GAP - SHADOW_MARGIN).max(0.0));
-        // Wings and the full bar span the display, so only a Centre wing
-        // window can end beside the panel and needs room for its shadow.
-        let side = if layout == Layout::CentreWing {
-            SHADOW_MARGIN
-        } else {
-            0.0
-        };
-        let width = if layout == Layout::CentreWing {
+        // Capsules and the full bar span the display, so only a Centre wing
+        // or a notch tab window can end beside the panel and needs room for
+        // its shadow. Both grow around their centre.
+        let centred = matches!(layout, Layout::CentreWing | Layout::NotchTab);
+        let side = if centred { SHADOW_MARGIN } else { 0.0 };
+        let width = if centred {
             let centre = origin.x + closed.size.width / 2.0;
             let room = 2.0 * (centre - visible.origin.x).min(visible_right - centre);
             let width = max_width.min((room - 2.0 * side).max(0.0));
@@ -2279,6 +2302,18 @@ mod tests {
     }
 
     #[test]
+    fn a_notch_tab_panel_grows_around_the_tab_with_room_for_its_shadow() {
+        let tab = NSRect::new(NSPoint::new(486.0, 938.0), NSSize::new(540.0, 44.0));
+        let visible = NSRect::new(NSPoint::new(0.0, 50.0), NSSize::new(1512.0, 900.0));
+        let (frame, panel) = detail_frame(tab, visible, Layout::NotchTab, PanelId::Overview, 1, 2);
+        // The overview gets its full 720 points, not the tab's 540.
+        assert_eq!(panel.width, 720.0);
+        assert_eq!(frame.size.width, 720.0 + 2.0 * SHADOW_MARGIN);
+        assert_eq!(frame.origin.x + frame.size.width / 2.0, 756.0);
+        assert_eq!(panel.inset, SHADOW_MARGIN);
+    }
+
+    #[test]
     fn a_centre_wing_panel_grows_around_the_same_centre_and_stops_at_the_dock() {
         let wing = NSRect::new(NSPoint::new(400.0, 950.0), NSSize::new(200.0, 32.0));
         let visible = NSRect::new(NSPoint::new(180.0, 520.0), NSSize::new(820.0, 430.0));
@@ -2343,6 +2378,36 @@ mod tests {
                 assert_eq!(limited.origin.y, short.origin.y);
             }
         }
+    }
+
+    #[test]
+    fn a_rail_and_its_notch_tab_step_under_the_menu_bar_together() {
+        let rail = label("a");
+        let tab = tab_label("a");
+        assert!(display_label_is_bar(&rail));
+        assert!(!display_label_is_bar(&tab));
+        // edge::aside sees one entry per display, the bar's label.
+        let frame = Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 1512.0,
+            height: 982.0,
+        };
+        let aside = edge::aside(None, (700.0, 981.0), [(rail.as_str(), frame)]);
+        assert_eq!(aside, Some(rail.as_str()));
+        assert!(steps_aside(&rail, aside));
+        assert!(steps_aside(&tab, aside));
+        assert!(!steps_aside(&tab_label("b"), aside));
+        assert!(!steps_aside(&tab, None));
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_a_rails_notch_tab_where_its_workspaces_are() {
+        let both = |label: &str| label == "bar-a" || label == "bar-a-tab";
+        assert_eq!(keyboard_label("a", both).as_deref(), Some("bar-a-tab"));
+        let bar_only = |label: &str| label == "bar-a";
+        assert_eq!(keyboard_label("a", bar_only).as_deref(), Some("bar-a"));
+        assert_eq!(keyboard_label("b", both), None);
     }
 
     #[test]

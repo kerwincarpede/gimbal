@@ -54,6 +54,12 @@ impl Layout {
         }
     }
 
+    /// Reads a resolved name, including the notch tab, which `parse` refuses
+    /// because it is never stored.
+    pub(super) fn from_name(name: &str) -> Option<Self> {
+        Self::parse(name).or_else(|| (name == Self::NotchTab.name()).then_some(Self::NotchTab))
+    }
+
     /// Mirrors `BarLayout` in `src/bar/api.ts`.
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -295,6 +301,8 @@ mod tests {
         let external = geometry_with_row(Layout::NotchTab, MACBOOK, MACBOOK, 0.0, 982.0, 40.0);
         assert_eq!(external.reservation.top, Some(40));
         assert_eq!(Layout::parse("notch-tab"), None);
+        assert_eq!(Layout::from_name("notch-tab"), Some(Layout::NotchTab));
+        assert_eq!(Layout::from_name("rail-left"), Some(Layout::RailLeft));
     }
 
     #[test]

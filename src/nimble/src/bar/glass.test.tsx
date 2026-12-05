@@ -39,6 +39,9 @@ it("reports each visible capsule's rect with its top and bottom corner radii", (
 
 let left = 10;
 let moving = false;
+/** The opening's animations stay in effect after they finish, because they fill. */
+const finishedOpening = { pending: false, playState: "finished" } as Animation;
+const running = { pending: false, playState: "running" } as Animation;
 
 function Bar({ theme }: { theme: string }) {
   const root = useRef<HTMLElement>(null);
@@ -46,7 +49,7 @@ function Bar({ theme }: { theme: string }) {
   return (
     <main ref={(element) => {
       root.current = element;
-      if (element) element.getAnimations = () => (moving ? [{} as Animation] : []);
+      if (element) element.getAnimations = () => (moving ? [finishedOpening, running] : [finishedOpening]);
     }}>
       <div className="bar-cap" ref={(element) => {
         if (element) element.getBoundingClientRect = () => new DOMRect(left, 4, 100, 32);
@@ -76,6 +79,9 @@ it("reports at most once a frame, only on change, follows a scripted move and cl
   await flush();
   await flush();
   expect(reports()).toEqual([[10], [40], [70], [90]]);
+
+  // At rest, with only the finished opening left, no more frames are asked for.
+  expect(frames).toHaveLength(0);
 
   rerender(<Bar theme="black" />);
   const all = reports();

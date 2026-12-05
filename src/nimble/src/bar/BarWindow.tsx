@@ -370,7 +370,7 @@ function Bar() {
     return (
       <main ref={bar} className={className} style={geometry} data-keyboard={keyboard || undefined} {...look.data}
         data-hover={hovering || undefined} onPointerMove={pointerMoved} onPointerLeave={pointerLeft}>
-        {widget("workspaces")}
+        {groups.centre.filter((id) => id === "workspaces").map(widget)}
         {problem}
         {detail}
       </main>

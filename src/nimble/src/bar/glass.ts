@@ -47,9 +47,14 @@ export function glassRects(root: HTMLElement, theme: string, sleeve: string): Gl
     .filter((rect) => rect.width >= 1 && rect.height >= 1);
 }
 
-/** Whether anything under `root` is animating, CSS or scripted. */
-function animating(root: HTMLElement): boolean {
-  return typeof root.getAnimations === "function" && root.getAnimations({ subtree: true }).length > 0;
+/**
+ * Whether anything under `root` is still moving, CSS or scripted. Finished
+ * animations that fill, such as the opening, do not count, so a bar at rest
+ * stops asking for frames.
+ */
+export function animating(root: HTMLElement): boolean {
+  return typeof root.getAnimations === "function"
+    && root.getAnimations({ subtree: true }).some((animation) => animation.pending || animation.playState === "running");
 }
 
 /**

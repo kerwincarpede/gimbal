@@ -147,6 +147,13 @@ describe("Workspace bar", () => {
     expect(nav.children[0].children).toHaveLength(4);
     expect(screen.queryByRole("button", { name: /^CPU/ })).not.toBeInTheDocument();
     closeTab();
+
+    // A tab follows the display's Workspaces widget setting.
+    const off = displayState(4, false, "notch-tab", [{ id: "workspaces", enabled: false }]);
+    mockCommands({ bar_state: () => off });
+    render(<BarWindow />);
+    expect(await screen.findByRole("main")).toHaveClass("bar-notch-tab");
+    expect(screen.queryByRole("navigation", { name: "Workspaces" })).not.toBeInTheDocument();
   });
 
   it("splits a notched rail's notch tab around the camera and hides a turned-off widget", async () => {
@@ -1134,6 +1141,32 @@ describe("Capsule motion", () => {
     animate.mockClear();
     await act(() => emit(BAR_STATE_EVENT, { ...state, revision: 3 }));
     expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("runs the notch sweep the way the marker went, and leaves it out when Notch sweep is off", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const state = displayState(4);
+    mockCommands({ bar_state: () => state });
+    const { unmount } = render(<BarWindow />);
+    await screen.findByRole("button", { name: "Workspace Code" });
+    const light = document.querySelector<HTMLElement>(".bar-sweep > i");
+    expect(light).not.toBeNull();
+    const moved = { ...state, revision: 2, workspaces: { ...state.workspaces, rows: state.workspaces.rows.map((row) => ({ ...row, showing: row.name === "1", displayId: row.name === "1" ? "local" : row.displayId })) } };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 4, 26, 22));
+    await act(() => emit(BAR_STATE_EVENT, moved));
+    const sweep = animate.mock.calls.filter((_, index) => animate.mock.contexts[index] === light);
+    expect(sweep).toHaveLength(1);
+    // The marker moved right (from 0 to 100), so the light runs left to right.
+    expect(sweep[0][0][0]).toMatchObject({ transform: "translateX(-100%)", opacity: 0 });
+    expect(sweep[0][0][2]).toMatchObject({ transform: "translateX(250%)", opacity: 0 });
+    unmount();
+
+    const { DEFAULT_PRESET, storedPreset } = await import("./preset");
+    const off = { ...state, display: { ...state.display, preset: storedPreset({ ...DEFAULT_PRESET, sweep: false }) } };
+    mockCommands({ bar_state: () => off });
+    render(<BarWindow />);
+    await screen.findByRole("button", { name: "Workspace Code" });
+    expect(document.querySelector(".bar-sweep")).toBeNull();
   });
 
   it("shrinks a panel into its capsule before closing it", async () => {

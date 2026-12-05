@@ -50,6 +50,16 @@ pub(crate) struct Display {
     primary: bool,
 }
 
+/// Whether a display's widget list shows the Workspaces. A list that does not
+/// mention them keeps their default, which is on.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn shows_workspaces(widgets: &[settings::WidgetSetting]) -> bool {
+    widgets
+        .iter()
+        .find(|widget| widget.id == "workspaces")
+        .is_none_or(|widget| widget.enabled)
+}
+
 /// Mirrors `BarWorkspace` in `src/bar/api.ts`.
 #[cfg(any(target_os = "macos", all(unix, test)))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -283,6 +293,23 @@ fn open_main_at(window: &WebviewWindow, event: &str) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let _ = (window, event);
     Err("This window has no Workspace bar.".into())
+}
+
+#[cfg(test)]
+mod widget_tests {
+    use super::{settings::WidgetSetting, shows_workspaces};
+
+    #[test]
+    fn workspaces_show_unless_turned_off() {
+        let setting = |id: &str, enabled| WidgetSetting {
+            id: id.into(),
+            enabled,
+        };
+        assert!(shows_workspaces(&[]));
+        assert!(shows_workspaces(&[setting("clock", false)]));
+        assert!(shows_workspaces(&[setting("workspaces", true)]));
+        assert!(!shows_workspaces(&[setting("workspaces", false)]));
+    }
 }
 
 #[cfg(all(test, unix))]
